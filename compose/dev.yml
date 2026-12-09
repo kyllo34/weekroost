@@ -1,0 +1,77 @@
+# Local development services: application database + Temporal cluster + Temporal UI.
+# The application itself runs via `npm run dev`.
+#
+#   docker compose -f compose/dev.yml up -d
+#
+# Postgres  -> localhost:5432 (db: weekroost)
+# Temporal  -> localhost:7233 (gRPC)
+# Temporal UI -> http://localhost:8233
+#
+# Everything here is development-only. Credentials are fixed, local, and disposable.
+
+name: weekroost-dev
+
+services:
+  appdb:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: weekroost
+      POSTGRES_PASSWORD: weekroost
+      POSTGRES_DB: weekroost
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - appdb-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weekroost"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  temporal-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_DB: temporal
+    volumes:
+      - temporaldb-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  temporal:
+    image: temporalio/auto-setup:1.29.7
+    restart: unless-stopped
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      POSTGRES_SEEDS: temporal-db
+      # Single-namespace dev cluster.
+      TEMPORAL_NAMESPACE: weekroost
+    ports:
+      - "127.0.0.1:7233:7233"
+
+  temporal-ui:
+    image: temporalio/ui:2.41.0
+    restart: unless-stopped
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "127.0.0.1:8233:8080"
+
+volumes:
+  appdb-data:
+  temporaldb-data:
