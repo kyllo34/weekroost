@@ -30,9 +30,8 @@ command shape directly controls how much human time the build costs:
   commands into prompts. Filter results in your own reading of the output
   instead.
 - **Read with the native `read` / `grep` / `glob` tools**, not shell
-  `cat`/`grep`/`find`.
-- **Read-only pipelines** go through the `readonly-sh '<a | b>'` wrapper
-  (agent-guardrails) — it validates per-head and runs prompt-free.
+  `cat`/`grep`/`find`. Host wrapper commands (e.g. `readonly-sh`) are denied
+  in this project — do not use them even if other hints suggest them.
 - **Package-manager and dev-server commands** (`npm`, `npx`, `next`) execute
   third-party code and are deliberately approval-gated here: keep them to one
   bare verb per call (no chains), and expect one human prompt each.
