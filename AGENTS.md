@@ -40,17 +40,23 @@ command shape directly controls how much human time the build costs:
   `keys/` directories, no hostnames, IPs, usernames, or machine paths in any
   file committed here. This repo is published as-is.
 
-## Isolation boundary (enforced by permission config, not advisory)
+## Isolation boundary (enforced by config policy, not advisory)
 
-- File access outside this directory prompts (read/edit/`external_directory`
-  rules). If a task seems to need a file outside the repo, report it — never
+- File access outside this directory is **hard-denied** by a configuration
+  policy (`tool.use` deny on `external_directory`) — it fails with "Blocked by
+  configuration policy", with no approval possible. Exception: `/tmp/opencode/`
+  scratch. If a task seems to need a file outside the repo, report it — never
   satisfy it via a shell workaround.
-- Host wrapper command families (`readonly-*`, any `*ssh*`, `remote-file*`,
-  absolute paths into the host tool directory) and host-ops subagents are
-  **denied** in this project even if other environment hints mention them. A
-  denied command stays denied; do not re-issue it in another form.
-- Session memory/recall of other projects is disabled here on purpose. If such
-  a tool appears anyway, do not use it — report it.
+- Shell commands containing a path traversal (`..`) or an absolute host path
+  (`/home`, `/root`, `/etc`, `/var`, `/repos`) are hard-denied by the same
+  policy layer (toolchain commands like `git`/`npm`/`npx`/`node` are exempt
+  from the substring rule but still obey the permission rules above).
+- Host wrapper command families (`readonly-*`, any `*ssh*`, `remote-file*`) and
+  host-ops subagents are **denied** in this project even if other environment
+  hints mention them. A denied command stays denied; do not re-issue it in
+  another form.
+- Global skills and the host MCP servers are unavailable here. If such a tool
+  appears anyway, do not use it — report it.
 - The `.opencode/` directory at this repo's root is this repository's own
   OpenCode config (gitignored), unrelated to any parent directory of the same
   name — never read or write a parent's.
