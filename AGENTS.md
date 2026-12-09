@@ -15,3 +15,28 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Shell command hygiene (approval prompts)
+
+This project is worked on from a permission-gated OpenCode instance. Shell
+commands that do not match an allow rule block on a human approval prompt, so
+command shape directly controls how much human time the build costs:
+
+- **One command per shell call.** No `;` / `&&` / `||` chains and no `echo`
+  separator lines — every chained segment is evaluated separately, and one
+  unmatched segment prompts the whole call.
+- **No inline redirects or pipes on gated commands** (`2>&1`, `| head`,
+  `> file`): they break allow-rule matching and turn otherwise-allowed
+  commands into prompts. Filter results in your own reading of the output
+  instead.
+- **Read with the native `read` / `grep` / `glob` tools**, not shell
+  `cat`/`grep`/`find`.
+- **Read-only pipelines** go through the `readonly-sh '<a | b>'` wrapper
+  (agent-guardrails) — it validates per-head and runs prompt-free.
+- **Package-manager and dev-server commands** (`npm`, `npx`, `next`) execute
+  third-party code and are deliberately approval-gated here: keep them to one
+  bare verb per call (no chains), and expect one human prompt each.
+- **Public-safe repo discipline:** never read, print, or reference anything
+  outside this project directory — no `~/.ssh`, no real `.env` contents, no
+  `keys/` directories, no hostnames, IPs, usernames, or machine paths in any
+  file committed here. This repo is published as-is.
