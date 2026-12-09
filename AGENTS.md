@@ -52,5 +52,8 @@ command shape directly controls how much human time the build costs:
   denied command stays denied; do not re-issue it in another form.
 - Session memory/recall of other projects is disabled here on purpose. If such
   a tool appears anyway, do not use it — report it.
+- The `.opencode/` directory at this repo's root is this repository's own
+  OpenCode config (gitignored), unrelated to any parent directory of the same
+  name — never read or write a parent's.
 - Still human-gated by design: `git push`/`pull`/`reset`/`clean`, general `rm`,
   any `docker` without `-f compose/dev.yml`, `kill`/`pkill`.
