@@ -40,3 +40,17 @@ command shape directly controls how much human time the build costs:
   outside this project directory — no `~/.ssh`, no real `.env` contents, no
   `keys/` directories, no hostnames, IPs, usernames, or machine paths in any
   file committed here. This repo is published as-is.
+
+## Isolation boundary (enforced by permission config, not advisory)
+
+- File access outside this directory prompts (read/edit/`external_directory`
+  rules). If a task seems to need a file outside the repo, report it — never
+  satisfy it via a shell workaround.
+- Host wrapper command families (`readonly-*`, any `*ssh*`, `remote-file*`,
+  absolute paths into the host tool directory) and host-ops subagents are
+  **denied** in this project even if other environment hints mention them. A
+  denied command stays denied; do not re-issue it in another form.
+- Session memory/recall of other projects is disabled here on purpose. If such
+  a tool appears anyway, do not use it — report it.
+- Still human-gated by design: `git push`/`pull`/`reset`/`clean`, general `rm`,
+  any `docker` without `-f compose/dev.yml`, `kill`/`pkill`.
