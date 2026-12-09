@@ -54,5 +54,10 @@ command shape directly controls how much human time the build costs:
 - The `.opencode/` directory at this repo's root is this repository's own
   OpenCode config (gitignored), unrelated to any parent directory of the same
   name — never read or write a parent's.
+- Hosting and deployment: this repo ships **generic, env-driven deploy
+  artifacts** (compose stack, scripts, docs with no infrastructure specifics).
+  Applying them on a server is host-side operator work, done in a different
+  session — never by reaching into the host from here. Verify deployments only
+  via the public URL.
 - Still human-gated by design: `git push`/`pull`/`reset`/`clean`, general `rm`,
   any `docker` without `-f compose/dev.yml`, `kill`/`pkill`.
