@@ -15,12 +15,25 @@ const EnvSchema = z.object({
 
   NEXT_PUBLIC_APP_URL: z.url().default("http://localhost:3000"),
 
+  // Owner role (weekroost): migrations, better-auth identity tables,
+  // provisioning. NOT used for tenant-scoped queries.
   DATABASE_URL: z
     .string()
     .min(1, "DATABASE_URL is required")
     .refine(
       (v) => v.startsWith("postgresql://") || v.startsWith("postgres://"),
       "DATABASE_URL must be a postgres:// or postgresql:// URL",
+    ),
+
+  // Request role (weekroost_app): every tenant-scoped query. Binds row-level
+  // security — tenant tables are RLS-enforced against this role (see
+  // src/lib/db.ts, withTenant()). Created by compose/init/001-roles.sql.
+  DATABASE_APP_URL: z
+    .string()
+    .min(1, "DATABASE_APP_URL is required")
+    .refine(
+      (v) => v.startsWith("postgresql://") || v.startsWith("postgres://"),
+      "DATABASE_APP_URL must be a postgres:// or postgresql:// URL",
     ),
 
   BETTER_AUTH_SECRET: z
