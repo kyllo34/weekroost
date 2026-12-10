@@ -41,6 +41,9 @@ yarn-error.log*
 # local agent config (per-machine, never committed)
 .opencode/
 
+# local builder briefs (orchestration artifacts, never committed)
+.briefs/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

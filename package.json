@@ -10,7 +10,11 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "services:up": "docker compose -f compose/dev.yml up -d",
-    "services:down": "docker compose -f compose/dev.yml down"
+    "services:down": "docker compose -f compose/dev.yml down",
+    "services:reset": "docker compose -f compose/dev.yml down -v",
+    "services:sql": "docker compose -f compose/dev.yml exec -T appdb psql -U weekroost weekroost -c",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
     "@temporalio/activity": "^1.28.0",
