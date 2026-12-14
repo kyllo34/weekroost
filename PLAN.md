@@ -185,8 +185,12 @@ per-task tokens. Operating rules:
 - **Controller (q38fn)** plans everything, writes self-contained briefs
   (requirements, exact file list, interfaces, acceptance commands, forbidden
   paths), reviews every diff, runs checks, and owns all staging/commits.
-- **Builders (q38qe)** work in **swap windows**: one milestone-sized dispatch,
-  not task-by-task ping-pong. Workers never commit, merge, or push.
+- **Builders default to the same warm engine as the controller (q38fn)** —
+  zero swaps; orchestration and building are concurrent sessions on one engine.
+- **A q38qe (dense 27B) swap window is an opt-in escalation**: complexity-heavy
+  milestones (policy-maze TS, subtle RLS/workflow logic) or after two equivalent
+  builder failures. The swap cost is accepted per-milestone; workers still never
+  commit, merge, or push.
 - Parallel workers only with **disjoint file ownership** and no dependent
   sequencing; effort capped at `#low` (`#off` for lookups).
 - **Quality hedge overrides swap economics:** if a builder flails on TS-heavy or
