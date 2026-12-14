@@ -211,6 +211,10 @@ per-task tokens. Operating rules:
   even after a location-switch. M1c was rebuilt as M1c2 under the corrected
   contract; the canonical spawn contract + mandatory boundary probe live in
   `docs/context/software-factory-workflow.md` §3. (Found 2026-12-14.)
+- **UI milestone verification** follows the factory master doc §4a: builder =
+  build passes + committed Playwright specs + `.artifacts/` screenshots
+  (gitignored); controller = runs e2e locally or in CI + vision-reviews the
+  screenshots; "green" never from `--passWithNoTests` alone.
 
 ## 15. Decisions log
 
