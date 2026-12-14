@@ -196,6 +196,12 @@ per-task tokens. Operating rules:
   against source, not verdicts.
 - **AI disclosure** in README development section: planned and reviewed by hand,
   implementation assisted by locally hosted open-weight models.
+- **API-spawned sessions must pin their model explicitly** (`model:
+  {providerID, id}` in the create call): session creation otherwise inherits
+  the orchestrator server's *default* model, which silently changes engines
+  and causes swap churn against the controller's warm model. Builders run on
+  the same warm engine as the controller unless a q38qe swap window is
+  deliberately scheduled. (Found 2026-12-14.)
 
 ## 15. Decisions log
 
@@ -212,11 +218,12 @@ per-task tokens. Operating rules:
 | 2026-12-09 | License: AGPL-3.0-or-later |
 | 2026-12-09 | Name `weekroost` confirmed (kinweek/weeknest taken); notice semantics confirmed as **veto window** |
 | 2026-12-09 | M0 scaffolded: Next 16.5 / React 19.3 / Temporal SDK 1.28 / Drizzle / better-auth / zod 4; CI with gitleaks |
+| 2026-12-14 | Private repo `kyllo34/weekroost` created (creation-only API token) + `main` pushed via repo-scoped deploy key; pushes stay one human approval each |
 
 ## 16. Open items
 
 1. ~~Final name confirmation~~ — done: `weekroost`.
 2. ~~Veto window vs notify-only~~ — done: veto window, 48 h.
 3. Demo email domain + SMTP provider at M6 (Resend/Postmark free tier).
-4. Create GitHub repo + push (explicit operator action; controller never pushes
-   unsolicited).
+4. ~~Create GitHub repo + push~~ — done 2026-12-14 (private; operator controls
+   the public flip; every push remains an explicit human approval).
