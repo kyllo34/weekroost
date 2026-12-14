@@ -210,7 +210,7 @@ per-task tokens. Operating rules:
   it the project config never binds (boundary absent, allow-list invisible)
   even after a location-switch. M1c was rebuilt as M1c2 under the corrected
   contract; the canonical spawn contract + mandatory boundary probe live in
-  `docs/software-factory-workflow.md` §3. (Found 2026-12-14.)
+  `docs/context/software-factory-workflow.md` §3. (Found 2026-12-14.)
 
 ## 15. Decisions log
 
