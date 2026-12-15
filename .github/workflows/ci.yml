@@ -12,12 +12,33 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      # The tenant-isolation tests need a real Postgres: same dev role
+      # bootstrap and disposable credentials as compose/dev.yml.
+      appdb:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: weekroost
+          POSTGRES_PASSWORD: weekroost
+          POSTGRES_DB: weekroost
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U weekroost"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+      - name: Bootstrap dev roles (canonical init SQL, same file the dev image bakes)
+        run: >-
+          docker run --network host -i postgres:16-alpine
+          psql "postgresql://weekroost:weekroost@localhost:5432/weekroost"
+          -v ON_ERROR_STOP=1 -f - < compose/init/001-roles.sql
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
