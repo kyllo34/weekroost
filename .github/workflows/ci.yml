@@ -47,6 +47,12 @@ jobs:
 
   secret-scan:
     runs-on: ubuntu-latest
+    # gitleaks-action posts PR annotations on pull_request runs; the default
+    # token has no PR write access, which fails ScanPullRequest. Scoped to
+    # this job only, minimal pair.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v6
         with:
