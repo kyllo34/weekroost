@@ -22,10 +22,23 @@ workflow with timers, signals, retries, and visible delivery attempts.
 ## Tenancy & authorization
 
 - Shared schema with `tenant_id` on every tenant-owned table.
-- PostgreSQL row-level security keyed on `SET LOCAL app.tenant_id` — cross-tenant
-  reads are denied by the database, not just by application discipline.
+- PostgreSQL row-level security, `ENABLE`+`FORCE` on every tenant table, keyed
+  on the `app.tenant_id` GUC set per transaction via
+  `set_config('app.tenant_id', …, true)` (SET LOCAL semantics, pool-safe) —
+  cross-tenant reads are denied by the database, not just by application
+  discipline. Policies fail closed: no GUC, no rows. (Shipped + tested, M1c2.)
+- **Cross-tenant reference integrity (M1d):** RLS does not constrain FK values,
+  so a scoped tenant could insert a row pointing at another tenant's `cabin_id`
+  (FK checks ignore RLS). Closure is DB-level: unique `(tenant_id, id)` keys on
+  `cabins`/`households` + composite FKs from `week_reservations` on
+  `(tenant_id, cabin_id)` / `(tenant_id, household_id)` — cross-tenant pointers
+  then fail at insert, no trigger needed.
+- **Provisioning role shape:** dev owner (`weekroost`) is a superuser and
+  bypasses RLS by convenience; the production owner role must be
+  non-superuser, so tenant-root inserts there run inside an explicit
+  `set_config('app.tenant_id', …)` block (`FORCE ROW LEVEL SECURITY` binds the
+  owner too). Specified when the identity layer lands (M1d).
 - One server-side `authorize()` chokepoint for RBAC on top of RLS.
-- *(Details + tests land in M1.)*
 
 ## Background execution
 
