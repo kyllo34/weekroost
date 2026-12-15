@@ -1,0 +1,11 @@
+# Dev database image: stock Postgres + the weekroost bootstrap scripts baked in.
+#
+# Why an image instead of a ./init bind mount: on this dev host the Docker
+# daemon resolves bind-mount sources on its own filesystem, which is a
+# different namespace than the one the repo lives in — the mount arrives empty
+# and docker-entrypoint-initdb.d is silently skipped. A build context is
+# uploaded through the API by the CLI, so COPY works regardless of the
+# daemon's view of the host paths.
+FROM postgres:16-alpine
+
+COPY init/ /docker-entrypoint-initdb.d/
