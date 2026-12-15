@@ -13,18 +13,22 @@ name: weekroost-dev
 
 services:
   appdb:
-    image: postgres:16-alpine
+    # postgres:16-alpine + compose/init baked in (see Dockerfile.appdb — bind
+    # mounts of ./init do not reach the daemon on this host; builds do).
+    build:
+      context: .
+      dockerfile: Dockerfile.appdb
+    image: weekroost-appdb:dev
     restart: unless-stopped
     environment:
       POSTGRES_USER: weekroost
       POSTGRES_PASSWORD: weekroost
       POSTGRES_DB: weekroost
     ports:
-      - "127.0.0.1:5432:5432"
+      # Publish address: loopback by default; see the note at the file bottom.
+      - "${APPDB_PUBLISH_HOST:-127.0.0.1}:5432:5432"
     volumes:
       - appdb-data:/var/lib/postgresql/data
-      # Creates the RLS-enforced `weekroost_app` role on first init (see init/).
-      - ./init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U weekroost"]
       interval: 5s
@@ -77,3 +81,13 @@ services:
 volumes:
   appdb-data:
   temporaldb-data:
+
+# Development-address note: appdb's published port binds the daemon host's
+# loopback by default (quarantine). Some dev sandboxes reach the daemon only
+# through an internal bridge — there, set the publish address in compose/.env
+# (gitignored, like any host config):
+#
+#   APPDB_PUBLISH_HOST=172.19.0.1   # bridge gateway, e.g. docker_default
+#
+# The port then answers on that bridge address only (host-internal, never the
+# LAN), and DATABASE_URL/DATABASE_APP_URL point at it. Never commit addresses.
