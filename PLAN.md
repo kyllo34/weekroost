@@ -116,7 +116,9 @@ PWA installability: manifest + icons only. ~1 day scope cost in M4 for push.
 ## 9. Concurrency rules (one test each)
 
 - Two members claim the same open week simultaneously → DB unique constraint on
-  `(tenant_id, week_start)` + friendly conflict error.
+  `(tenant_id, cabin_id, week_start)` + friendly conflict error. (The cabin
+  dimension entered M1c: a tenant may own more than one cabin, so the guard must
+  be per-cabin. Decision 2026-12-15, from M1c2 review.)
 - Double-tapped approve → workflow signals are idempotent by request id.
 
 ## 10. Deployment
