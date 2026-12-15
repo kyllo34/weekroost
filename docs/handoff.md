@@ -49,6 +49,11 @@
   `npm run db:generate`. The RLS layer is a reviewed appendix to the generated
   migration (drizzle-orm 0.45.x can't express RLS); keep it as its own block
   and re-apply it after any regeneration.
+- **CI facts (2026-12-15, green):** `quality` runs against a Postgres
+  *service* container bootstrapped from `compose/init/001-roles.sql` — tenant
+  tests pass in CI; typecheck is `tsc --noEmit --incremental false` (never
+  re-enable incremental for the gate: the tsbuildinfo cache hides errors);
+  `secret-scan` job needs `pull-requests: write` for PR annotations.
 - Tests are the proof: `npm run typecheck && npm run test` must be green
   before anything is called done; `npm run test` re-applies the *real*
   `compose/init/001-roles.sql` to a scratch DB — keep that single canonical
