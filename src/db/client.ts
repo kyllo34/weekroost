@@ -1,6 +1,8 @@
-import postgres, { type TransactionSql } from "postgres";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres, { type Sql, type TransactionSql } from "postgres";
 
 import { loadEnv } from "../lib/env";
+import * as schema from "./schema";
 
 /**
  * Database access for Weekroost (PLAN §4, ARCHITECTURE "Tenancy &
@@ -20,6 +22,21 @@ import { loadEnv } from "../lib/env";
 
 /** Transaction handle passed to withTenant callbacks; usable with Drizzle. */
 export type TenantClient = TransactionSql;
+
+/**
+ * drizzle over a withTenant transaction (the tx IS the scoped connection).
+ *
+ * The postgres-js driver reads `client.options.parsers/serializers`, which a
+ * postgres@4 transaction handle does not expose (only pools do) — so wrap the
+ * tx in an object that adds them and otherwise delegates via the prototype
+ * chain (all driver calls are closures; they stay bound to the transaction).
+ */
+export function drizzleScoped(tx: TenantClient) {
+  const client = Object.assign(Object.create(tx as object), {
+    options: { parsers: {}, serializers: {} },
+  });
+  return drizzle(client as unknown as Sql, { schema });
+}
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
