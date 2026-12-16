@@ -8,6 +8,13 @@
       "when": 1797362212931,
       "tag": "0000_skinny_thunderbolt",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797383186487,
+      "tag": "0001_lush_proteus",
+      "breakpoints": true
     }
   ]
 }

@@ -1,122 +1,59 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-import { drizzle } from "drizzle-orm/postgres-js";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createTenantScope, type TenantClient, type TenantScope } from "./client";
+import { createTenantScope, drizzleScoped, type TenantScope } from "./client";
 import * as schema from "./schema";
+import { dropScratch, recreateScratch, type Scratch } from "./testenv";
 
 /**
- * M1c acceptance: cross-tenant isolation is enforced by the database.
+ * M1c acceptance (extended at M1d): cross-tenant isolation is enforced by
+ * the database.
  *
- * Proves the brief's guarantees against a REAL Postgres (compose stack):
+ * Proves against a REAL Postgres (compose stack):
  *  1. the migrations apply clean from an empty database;
  *  2. tenant A writes → tenant B reads: denied/empty (cross-tenant writes
  *     are filtered the same way);
  *  3. no tenant context → the request role sees nothing and writes nothing
- *     (fail-closed policies).
+ *     (fail-closed policies);
+ *  4. M1d: cross-tenant REFERENCES fail at the database too — composite FKs
+ *     on (tenant_id, ref) close the hole RLS leaves open (ARCHITECTURE
+ *     "Cross-tenant reference integrity").
  *
- * The suite creates a scratch database (weekroost_m1c_test), bootstraps it
- * with the very same compose/init/001-roles.sql the dev container runs, and
- * applies src/db/migrations there. Requires the dev stack up
- * (`npm run services:up`); credentials are the disposable dev defaults.
+ * The suite creates a scratch database bootstrapped with the canonical
+ * compose/init/001-roles.sql. Requires `npm run services:up`.
  */
-
-/**
- * vitest, unlike `next dev`, does not load .env — but the env contract is
- * the repo's (DATABASE_URL / DATABASE_APP_URL, see .env.example). Read it
- * here so `npm run test` honors whatever .env the machine has, then fall
- * back to the disposable compose/dev.yml defaults.
- */
-function loadDevEnv(): void {
-  try {
-    for (const line of readFileSync(join(process.cwd(), ".env"), "utf8").split(/\r?\n/)) {
-      const entry = /^\s*([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line);
-      if (entry && process.env[entry[1]] === undefined) {
-        process.env[entry[1]] = entry[2].trim();
-      }
-    }
-  } catch {
-    // no .env — the defaults below are the compose stack's public dev values
-  }
-}
-loadDevEnv();
-
-const OWNER_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://weekroost:weekroost@localhost:5432/weekroost";
-const APP_URL =
-  process.env.DATABASE_APP_URL ??
-  "postgresql://weekroost_app:weekroost_app@localhost:5432/weekroost";
 
 const SCRATCH_DB = "weekroost_m1c_test";
-// Swap the database segment of the dev URLs for the scratch one.
-const ownerScratchUrl = OWNER_URL.replace(/\/[^/?]+(?=\?|$)/, `/${SCRATCH_DB}`);
-const appScratchUrl = APP_URL.replace(/\/[^/?]+(?=\?|$)/, `/${SCRATCH_DB}`);
 
 // Canonical Tuesday-start weeks (PLAN §3). 2027-01-05 is a Tuesday.
 const TUESDAY = "2027-01-05";
 const WEDNESDAY = "2027-01-06";
 
-let admin: Sql | undefined;
+let scratch: Scratch | undefined;
 let seed: Sql | undefined;
 let scope: TenantScope | undefined;
 
-// Fixed ids keep the assertions readable. Identity columns arrive with
-// better-auth (M1d); *_user_id is a plain uuid until then.
+// Fixed ids keep the assertions readable.
 const tenantA = "0a0a0a0a-0000-4000-8000-00000000000a";
 const tenantB = "0b0b0b0b-0000-4000-8000-00000000000b";
 const userA = "1a1a1a1a-0000-4000-8000-00000000000a";
+const userB = "1b1b1b1b-0000-4000-8000-00000000000b";
 let cabinA = "";
 let cabinB = "";
 let householdA = "";
 
-/**
- * drizzle over a withTenant transaction (the tx IS the scoped connection).
- *
- * The postgres-js driver reads `client.options.parsers/serializers`, which a
- * postgres@4 transaction handle does not expose (only pools do) — so wrap the
- * tx in an object that adds them and otherwise delegates via the prototype
- * chain (all driver calls are closures; they stay bound to the transaction).
- */
-function scoped(tx: TenantClient) {
-  const client = Object.assign(Object.create(tx as object), {
-    options: { parsers: {}, serializers: {} },
-  });
-  return drizzle(client as unknown as Sql);
-}
-
 beforeAll(async () => {
-  admin = postgres(OWNER_URL, { max: 1 });
-
-  // Recreate the scratch database from zero on every run.
-  await admin`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${SCRATCH_DB}`;
-  await admin`drop database if exists ${admin.identifier(SCRATCH_DB)} with (force)`;
-  await admin`create database ${admin.identifier(SCRATCH_DB)}`;
-
-  // Same bootstrap the dev container's entrypoint runs on first init.
-  const bootstrap = readFileSync(
-    join(process.cwd(), "compose", "init", "001-roles.sql"),
-    "utf8",
-  );
-  const boot = postgres(ownerScratchUrl, { max: 1 });
-  await boot.unsafe(bootstrap);
-  // The bootstrap SQL names the dev database for CONNECT; cover the scratch.
-  await boot`grant connect on database ${boot.identifier(SCRATCH_DB)} to weekroost_app`;
-  await boot.end();
-
-  // Migration acceptance: empty database → full schema, clean run.
-  seed = postgres(ownerScratchUrl, { max: 1 });
-  await migrate(drizzle(seed), {
-    migrationsFolder: join(process.cwd(), "src/db/migrations"),
-  });
+  scratch = await recreateScratch(SCRATCH_DB);
 
   // Seed two tenants + cabins + one lineage as the OWNER role: the
-  // provisioning path. The superuser owner bypasses RLS by design; tenant-
-  // scoped application traffic (weekroost_app) never does.
+  // provisioning path. The dev superuser owner bypasses RLS by convenience;
+  // the production shape is proven in identity.test.ts. (provision.ts is the
+  // production path and is exercised there.)
+  seed = postgres(scratch.ownerUrl, { max: 1 });
+  await seed`
+    insert into "user" (id, name, email, email_verified) values
+      (${userA}, 'ana@example.com', 'ana@example.com', true),
+      (${userB}, 'beau@example.com', 'beau@example.com', true)`;
   await seed`
     insert into tenants (id, name, timezone) values
       (${tenantA}, 'Rivera Family', 'America/Mazatlan'),
@@ -129,21 +66,21 @@ beforeAll(async () => {
   cabinA = cabins.find((c) => c.tenant_id === tenantA)!.id;
   cabinB = cabins.find((c) => c.tenant_id === tenantB)!.id;
   const households: { id: string }[] = await seed`
-    insert into households (tenant_id, name)
-    values (${tenantA}, 'Rivera — Elena line') returning id`;
+    insert into households (tenant_id, name, anchor_user_id)
+    values (${tenantA}, 'Rivera — Elena line', ${userA}) returning id`;
   householdA = households[0].id;
+  await seed`
+    insert into memberships (tenant_id, user_id, role) values
+      (${tenantA}, ${userA}, 'admin'),
+      (${tenantB}, ${userB}, 'admin')`;
 
-  scope = createTenantScope(appScratchUrl);
+  scope = createTenantScope(scratch.appUrl);
 }, 60_000);
 
 afterAll(async () => {
   await scope?.end();
   await seed?.end();
-  if (admin) {
-    await admin`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${SCRATCH_DB}`;
-    await admin`drop database if exists ${admin.identifier(SCRATCH_DB)} with (force)`;
-    await admin.end();
-  }
+  if (scratch) await dropScratch(scratch);
 }, 30_000);
 
 describe("migrations", () => {
@@ -152,9 +89,14 @@ describe("migrations", () => {
       select table_name from information_schema.tables
       where table_schema = 'public' order by table_name`;
     expect(tables.map((t) => t.table_name)).toEqual([
+      "account",
       "cabins",
       "households",
+      "memberships",
+      "session",
       "tenants",
+      "user",
+      "verification",
       "week_reservations",
     ]);
   });
@@ -167,9 +109,10 @@ describe("migrations", () => {
         "tenants",
         "households",
         "cabins",
+        "memberships",
         "week_reservations",
       ]}) and relkind = 'r'`;
-    expect(rels).toHaveLength(4);
+    expect(rels).toHaveLength(5);
     for (const rel of rels) {
       expect(rel.relrowsecurity, `${rel.relname} RLS`).toBe(true);
       expect(rel.relforcerowsecurity, `${rel.relname} FORCE RLS`).toBe(true);
@@ -197,7 +140,7 @@ describe("cross-tenant isolation", () => {
 
   it("tenant A writes a week reservation through the scoped client", async () => {
     const rows = await scope!.withTenant(tenantA, async (tx) => {
-      const db = scoped(tx);
+      const db = drizzleScoped(tx);
       return db
         .insert(schema.weekReservations)
         .values({
@@ -263,12 +206,67 @@ describe("cross-tenant isolation", () => {
   });
 });
 
-describe("no tenant context (fail-closed)", () => {
+describe("cross-tenant reference integrity (M1d)", () => {
+  it("tenant A cannot reference tenant B's cabin", async () => {
+    await expect(
+      scope!.withTenant(tenantA, (tx) => tx`
+        insert into week_reservations (tenant_id, cabin_id, week_start)
+        values (${tenantA}, ${cabinB}, '2027-01-12')`),
+    ).rejects.toThrow(/week_reservations_tenant_cabin_fk/);
+  });
+
+  it("tenant A cannot reference tenant B's household", async () => {
+    const householdRows: { id: string }[] = await scope!.withTenant(tenantB, (tx) =>
+      tx`
+        insert into households (tenant_id, name)
+        values (${tenantB}, 'Okafor — Tunde line') returning id`,
+    );
+    const householdB = householdRows[0].id;
+    await expect(
+      scope!.withTenant(tenantA, (tx) => tx`
+        insert into week_reservations (tenant_id, cabin_id, household_id, week_start)
+        values (${tenantA}, ${cabinA}, ${householdB}, '2027-01-19')`),
+    ).rejects.toThrow(/week_reservations_tenant_household_fk/);
+  });
+
+  it("the same-cabin insert that matches the scope still works", async () => {
+    // Guards against the denial above passing for the wrong reason: the ONLY
+    // difference from the working insert is the referenced row's tenant.
+    const rows = await scope!.withTenant(tenantB, (tx) => tx`
+      insert into week_reservations (tenant_id, cabin_id, week_start)
+      values (${tenantB}, ${cabinB}, '2027-01-12')
+      returning id`);
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe("memberships under RLS", () => {
+  it("a tenant sees only its own membership rows", async () => {
+    const rowsA = await scope!.withTenant(tenantA, (tx) =>
+      tx`select user_id, role from memberships`,
+    );
+    expect(rowsA).toEqual([{ user_id: userA, role: "admin" }]);
+
+    const rowsB = await scope!.withTenant(tenantB, (tx) =>
+      tx`select user_id, role from memberships`,
+    );
+    expect(rowsB).toEqual([{ user_id: userB, role: "admin" }]);
+  });
+
+  it("role vocabulary is checked at the database", async () => {
+    await expect(
+      scope!.withTenant(tenantA, (tx) => tx`
+        insert into memberships (tenant_id, user_id, role)
+        values (${tenantA}, ${userB}, 'owner')`),
+    ).rejects.toThrow(/memberships_role_valid/);
+  });
+});
+
+describe("identity tables are off-limits to the request role (M1d)", () => {
   let anon: Sql;
 
   beforeAll(() => {
-    // Same request role, but WITHOUT withTenant — no app.tenant_id GUC.
-    anon = postgres(appScratchUrl, { max: 1 });
+    anon = postgres(scratch!.appUrl, { max: 1 });
   });
 
   afterAll(async () => {
@@ -276,12 +274,7 @@ describe("no tenant context (fail-closed)", () => {
   });
 
   it("reads nothing", async () => {
-    for (const table of [
-      "tenants",
-      "households",
-      "cabins",
-      "week_reservations",
-    ] as const) {
+    for (const table of ["tenants", "households", "cabins", "memberships", "week_reservations"] as const) {
       const rows = await anon`select id from ${anon.identifier(table)}`;
       expect(rows, table).toHaveLength(0);
     }
@@ -291,5 +284,14 @@ describe("no tenant context (fail-closed)", () => {
     await expect(
       anon`insert into cabins (tenant_id, name) values (${tenantA}, 'Sneaky Cabin')`,
     ).rejects.toThrow(/row-level security/);
+  });
+
+  it("cannot even SELECT the identity tables (revoked, not just unscoped)", async () => {
+    for (const table of ["user", "session", "account", "verification"] as const) {
+      await expect(
+        anon`select id from ${anon.identifier(table)}`,
+        table,
+      ).rejects.toThrow(/permission denied/);
+    }
   });
 });

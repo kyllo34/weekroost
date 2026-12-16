@@ -2,16 +2,23 @@
 
 > Read this first in any project-scoped session (e.g. from the phone app).
 > Companion: `PLAN.md` (product + milestones; §14 = fleet rules),
-> `docs/ARCHITECTURE.md` (security model, incl. the two M1d obligations below).
+> `docs/ARCHITECTURE.md` (security model; the former M1d obligations are now
+> shipped contract there).
 
-## Where we are (2026-12-15)
+## Where we are (2026-12-16)
 
-- **M0–M1c done**: scaffold, dev compose stack, two-role database
+- **M0–M1d done**: scaffold, dev compose stack, two-role database
   (`weekroost` owner / `weekroost_app` request role), core schema, `withTenant`
-  scoping, FORCE'd row-level security with 12 passing cross-tenant denial
-  tests (`npm run test`).
-- Milestones M1d→M7 live in `PLAN.md`. **Next: M1d** — better-auth identity,
-  the `authorize()` chokepoint, and the two DB obligations below.
+  scoping, FORCE'd RLS, better-auth identity (invite-only: public sign-up
+  disabled at the API), `memberships` + the `authorize()` chokepoint
+  (`src/lib/authz.ts`), composite `(tenant_id, ref)` FKs closing cross-tenant
+  references, and `provisionTenant()` — the non-superuser-safe provisioning
+  shape, proven under a NOSUPERUSER/NOBYPASSRLS stand-in role
+  (`src/db/identity.test.ts`; 28 tests, `npm run test`).
+- Milestones M2→M7 live in `PLAN.md`. **Next: M2** — allocations, week-grid
+  UI, the consent policy engine + full test matrix.
+- The two former M1d obligations (composite FKs; provisioning role shape) are
+  shipped; ARCHITECTURE now records them as the standing DB contract.
 
 ## Standing decisions (do not silently reopen)
 
@@ -21,13 +28,14 @@
 2. **Acceptance-style async side effects:** prefer durable-commit + retryable
    effect + visible pending/failed state over strong coupling (matches
    ARCHITECTURE's workflow stance).
-3. **M1d must-do A:** composite FKs on `(tenant_id, ref)` closing the
-   cross-tenant reference hole (ARCHITECTURE, "Cross-tenant reference
-   integrity"). RLS alone does not stop it.
-4. **M1d must-do B:** specify the non-superuser owner role shape — production
-   provisioning sets `app.tenant_id` around tenant-root inserts (ARCHITECTURE,
-   "Provisioning role shape"). Dev superuser convenience must not leak into
-   any prod-facing migration or seed.
+3. **Cross-tenant reference integrity is DB-level** (shipped M1d): composite
+   FKs on `(tenant_id, ref)` against unique `(tenant_id, id)` keys — keep the
+   pattern for every new tenant-referencing table (RLS alone does not stop
+   cross-tenant pointers).
+4. **Provisioning shape is the `provisionTenant()` pattern** (shipped M1d):
+   tenant-root inserts run inside `set_config('app.tenant_id', …)` over the
+   owner role, so nothing prod-facing ever depends on superuser bypass. Dev
+   superuser convenience must not leak into any prod-facing migration or seed.
 
 ## How to work here (contract, condensed from PLAN §14)
 
@@ -48,7 +56,26 @@
   `withTimeZone`) and emits wrong DDL — always read the generated `.sql` after
   `npm run db:generate`. The RLS layer is a reviewed appendix to the generated
   migration (drizzle-orm 0.45.x can't express RLS); keep it as its own block
-  and re-apply it after any regeneration.
+  and re-apply it after any regeneration. Second known bug (M1d): composite
+  FKs are emitted BEFORE the `(tenant_id, id)` uniques they reference in the
+  same file — ADD CONSTRAINT then fails on a fresh DB; reorder the file
+  (uniques first), as the 0001 migration does with its review note.
+- **better-auth conventions (M1d):** the core schema lives in our drizzle
+  schema + migrations (never better-auth's own migrator). The drizzle adapter
+  resolves fields by the schema object's JS property keys — keep them
+  camelCase — and looks models up by SINGULAR keys (`user`, `session`, …;
+  see `authSchemaMap`). Ids are uuid via `advanced.database.generateId:
+  "uuid"`. Invite-only is `emailAndPassword.disableSignUp: true` — but that
+  gates ONLY email/password: better-auth social sign-in creates accounts
+  implicitly, so no OAuth provider may be mounted without an invite-gated
+  flow (M6). Accounts arrive only via `provisionTenant()` / direct identity
+  inserts.
+- **Test-host SQL facts (M1d):** `GRANT … ON ALL TABLES` is PER-DATABASE —
+  role grants in the suites must run over a scratch-DB connection (running
+  them on the dev-DB connection silently grants nothing where it matters);
+  `DROP ROLE` refuses while ANY grant exists anywhere — clear per-DB grants
+  with `DROP OWNED BY` on each database connection + `REVOKE CONNECT` before
+  dropping (see `purgeRole()` in identity.test.ts).
 - **CI facts (2026-12-15, green):** `quality` runs against a Postgres
   *service* container bootstrapped from `compose/init/001-roles.sql` — tenant
   tests pass in CI; typecheck is `tsc --noEmit --incremental false` (never
