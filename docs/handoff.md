@@ -5,7 +5,7 @@
 > `docs/ARCHITECTURE.md` (security model; the former M1d obligations are now
 > shipped contract there).
 
-## Where we are (2026-12-16)
+## Where we are (2026-12-17)
 
 - **M0–M1d done**: scaffold, dev compose stack, two-role database
   (`weekroost` owner / `weekroost_app` request role), core schema, `withTenant`
@@ -14,9 +14,21 @@
   (`src/lib/authz.ts`), composite `(tenant_id, ref)` FKs closing cross-tenant
   references, and `provisionTenant()` — the non-superuser-safe provisioning
   shape, proven under a NOSUPERUSER/NOBYPASSRLS stand-in role
-  (`src/db/identity.test.ts`; 28 tests, `npm run test`).
-- Milestones M2→M7 live in `PLAN.md`. **Next: M2** — allocations, week-grid
-  UI, the consent policy engine + full test matrix.
+  (`src/db/identity.test.ts`).
+- **M2a done**: the consent policy engine `evaluate(actor, week)` (facts in,
+  decision + reason out, pure) with the full 162-cell decision matrix —
+  `src/domain/policy.ts`. Its signature supersedes the PLAN §3 sketch.
+- **M2b done**: the allocations service (`src/db/allocations.ts`:
+  allocate/release/list over `week_reservations` rows with `household_id`
+  set, typed errors, savepoint-guarded unique-index race) with integration
+  tests against real Postgres, incl. a predicate-free cross-tenant RLS scan.
+- **Next: M2c** — the week-grid UI (+ open-week materialization, the surface
+  M2b deliberately left out). **M2c carries two inherited test follow-ups:**
+  (1) deterministic coverage of the savepoint race branch in `allocateWeeks`
+  (forced interleave or repeated-race instrumentation — the current
+  concurrency test passes through either branch), and (2) a `releaseWeeks`
+  mixed valid/invalid list case.
+- 217 tests green (`npm run test`), typecheck/lint clean.
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
