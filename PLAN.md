@@ -234,6 +234,7 @@ per-task tokens. Operating rules:
 | 2026-12-09 | Name `weekroost` confirmed (kinweek/weeknest taken); notice semantics confirmed as **veto window** |
 | 2026-12-09 | M0 scaffolded: Next 16.5 / React 19.3 / Temporal SDK 1.28 / Drizzle / better-auth / zod 4; CI with gitleaks |
 | 2026-12-14 | Private repo `kyllo34/weekroost` created (creation-only API token) + `main` pushed via repo-scoped deploy key; pushes stay one human approval each |
+| 2026-12-16 | M2a: policy engine signature is `evaluate(actor: ActorFacts, week: WeekFacts)` — the facts-bundle supersedes the §3 sketch `evaluate(actor, week, household, role)` for purity (no DB/auth reach); decision + reason codes in `src/domain/policy.ts` |
 
 ## 16. Open items
 
