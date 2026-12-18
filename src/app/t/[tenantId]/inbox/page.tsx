@@ -6,6 +6,7 @@ import type { Metadata } from "next";
 import { AuthzError, authorizeTenant } from "@/lib/authz";
 import { countUnread, listInbox, type DeliveryRecord } from "@/db/notifications";
 import { PushSubscribe } from "@/components/push-subscribe";
+import { TenantNav } from "@/components/tenant-nav";
 import {
   InboxList,
   formatInstant,
@@ -75,6 +76,10 @@ async function InboxStream({ params }: { params: Promise<{ tenantId: string }> }
 
   return (
     <>
+      {/* Tenant navigation (M5a Phase 0 — this milestone owns the index):
+          rendered AFTER the authorize step, so a fail-closed visitor sees no
+          nav and no data; the DLQ entry stays admin-gated like the route. */}
+      <TenantNav tenantId={tenantId} role={viewer.role} />
       <InboxList
         rows={records.map(toRowView)}
         unreadCount={unreadCount}
@@ -96,9 +101,8 @@ export default function InboxPage({
 }) {
   return (
     <main className="mx-auto w-full max-w-4xl px-6 py-12">
-      {/* Static shell; navigation INTO this route belongs to the tenant pages
-          owned by other milestones (see Report), so the shell stays link-free
-          rather than pointing at a nonexistent index. */}
+      {/* Static shell; the tenant navigation renders inside the request-time
+          stream below (it needs the resolved role — M5a Phase 0 owns it). */}
       <h1 className="mb-4 text-2xl font-semibold tracking-tight">Inbox</h1>
       <Suspense fallback={<p>Loading your notifications…</p>}>
         <InboxStream params={params} />
