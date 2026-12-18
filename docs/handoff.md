@@ -151,14 +151,117 @@
     out of scope here (touching the sibling modules' error mapping is riskier
     than the duplication is worth) — batch it with the next change that already
     opens those files.
-- **Next: M3c** — the Temporal worker + `BookingWorkflow` driving the M3b machine
-  and calling `bookWeek`/`finalizeBooking`/`releaseBooking`. M2c follow-up #3
-  (materialize off GET into an admin action) also stays open with M3.
-- 352 tests green (`npm run test`), typecheck/lint clean; e2e lane green
-  (`npm run test:e2e`, 5 browser cases) as of M3a — M3b added no UI/schema/
-  e2e surface, so the browser lane is unaffected and was not re-run here (its
-  host-side browser-library + dev-DB-migration prereqs are operator-invoked).
-  The 259 in the M2c entry above is that milestone's historical count.
+- **M3c done** (Temporal booking workflows — the M3b maze-split half): the
+  Temporal TS SDK pinned EXACT (all five `@temporalio/*` at 1.28.0; four were
+  already in `package.json` with carets from the M3b scaffold commit — now
+  pinned, `@temporalio/testing` added to devDependencies, lockfile
+  consistent). No UI, no migrations, no new tables; `src/domain/*` and the
+  M3b DB services were imported only, never touched.
+  - **`src/workflows/booking.ts`** — `BookingWorkflow(args: { booking:
+    BookingState, week: {tenantId, cabinId, weekStart}, actorUserId })` seeded
+    with the state `bookWeek` returned; returns
+    `{ state: BookingState, finalized: boolean }`. The contract M4 codes
+    against:
+    - **Timer source (the rule):** timers come SOLELY from
+      `nextTimer(state, now)` — no window length is (or may be) hardcoded in
+      the workflow. A fired timer is CLASSIFIED by re-asking the machine: if
+      `nextTimer` still has a deadline ahead at the fired instant it was the
+      intermediate reminder (the `reminderMarker` activity runs — the explicit
+      M4 notification seam, marker-only, no delivery); if it returns `null`
+      the window lapsed and the machine's `expire` event decides (notice →
+      auto-confirm, approval → expired). The one workflow-clock read is the
+      sandbox-patched `Date.now()`, fed only into `nextTimer`.
+    - **Signals:** `veto` / `approve` / `decline` / `finalize`, each carrying
+      `{ actorUserId, at }` (at = ISO instant). Handlers only QUEUE; the main
+      loop drains and applies the pure `apply(state, event, at)` — late,
+      duplicate, and out-of-order deliveries are idempotent no-ops by machine
+      contract (proven convergent in the suite). A `bookingStatus` query
+      exposes the live state while pending.
+      **M4 note:** window-gated events are judged against the signal's OWN
+      `at`, so the signal-sending surface MUST stamp `at` server-side —
+      whoever stamps the clock controls the window.
+    - **Commit rule:** the `finalizeBooking` activity runs ONLY on a
+      transition to `confirmed` inside the run. A confirmed SEED (bookWeek's
+      `auto` inline commit) runs NO activity — no double-commit.
+      `cancelled`/`declined`/`expired`/`denied` run no DB activity at all
+      (pending state was never in the DB). A commit that the DB refuses
+      (conflict/denial) fails the workflow visibly — typed errors are marked
+      `nonRetryableErrorTypes`.
+  - **`src/activities/booking.ts`** — the ONLY call site of
+    `finalizeBooking` outside `src/db/bookings.ts` (and its own suite).
+    **Signal authorization lives here, not in the workflow:** before the
+    commit the activity re-checks the actor's right to conclude the booking
+    via `authorizeBookingFinalization`
+    (`src/db/booking-commands.ts` — the one new authorize-shaped, read-only
+    function the brief allowed, importing bookings' typed errors +
+    policy/grid/client machinery; `src/db/bookings.ts` itself was NOT
+    modified), then calls `finalizeBooking`, which re-evaluates again inside
+    its transaction (defense-in-depth).
+    **Review I-2 binding conditions — how each is enforced + proven:**
+    (a) workflow-only call — the sole production caller is the workflow's
+    `confirmed`-transition branch; (b) never wired to a user-facing route —
+    the acceptance suite's STATIC scan asserts `finalizeBooking` appears in
+    import specifiers only in `src/activities/booking.ts` + `bookings.test.ts`
+    and that nothing under `src/app/` references it or `@temporalio/*` at all;
+    (c) no end-user path reaches a commit without the machine reaching
+    `confirmed` — `bookWeek` writes nothing while pending (M3b proof), the
+    spy suite proves cancelled/declined/expired flows NEVER invoke the
+    activity, and the real-pipeline suite proves the DB stays untouched for
+    an expired seed and commits only after a genuine confirm.
+  - **`src/temporal/config.ts` / `src/temporal/worker.ts`** — the lazy-zod
+    pattern holds: the web build succeeded with zero Temporal env (Temporal
+    config reads happen only from the worker entry, which the Next app never
+    imports). The worker is a plain tsx entry (`npm run temporal:worker` —
+    one new root script, plus `--env-file-if-exists=.env` since tsx is not
+    Next). Config note: `TEMPORAL_TASK_QUEUE` is read from `process.env`
+    directly (default queue `booking`) because `src/lib/env.ts` was NOT in
+    this brief's ownership — fold it into the schema when env.ts next opens.
+  - **Tests `src/workflows/booking.test.ts` (11, on `@temporalio/testing`
+    time-skipping test server — no external Temporal, no Java, no Docker).**
+    Substrate: BOTH, by proof type — in-memory activity SPIES for the
+    behavioral matrix (a notice veto/lapse, b approve@+6d/decline/expiry,
+    c duplicate+out-of-order convergence + the confirmed-seed guard: call
+    counts and "finalize NEVER called" are directly assertable; re-testing
+    the DB commit through every timing case would only replay
+    `bookings.test.ts`), plus ONE real-pipeline pair against a REAL scratch
+    Postgres (bookings.test.ts pattern, scratch DB `weekroost_m3c_test`): an
+    approved workflow commits `owner_user_id` through the REAL
+    authorize→finalize activities with zero writes pre-confirm, and a
+    refused commit FAILS the workflow leaving the existing holder intact.
+    Plus the static-import scans above. 363 tests green total.
+    **CI/hosting impact:** the first time-skipping suite run DOWNLOADS the
+    test-server binary (cached to `$TMPDIR/temporal-test-server-sdk-typescript-*`,
+    TTL 1 d) — CI needs egress on first run per cache life. `npm run test`
+    otherwise passes in CI's Postgres-service job unchanged (no new services).
+  - **Deviation / pre-existing HEAD break (NOT M3c, NOT touchable under this
+    brief):** `npm run build` on HEAD fails in Turbopack on
+    `src/app/favicon.ico` — the brand round (commit ee3f3c8 "real
+    favicon.ico") embedded 8-bit RGB (colorType 2) PNGs; Turbopack's ICO
+    decoder requires RGBA, so the build dies with
+    "The PNG is not in RGBA format!". `src/app/**` is outside every booking
+    brief's ownership; the app graph is identical with/without M3c code —
+    the scratch build (tree copied verbatim, only that file dropped) built
+    GREEN, proving M3c code builds clean. FIX (controller-side): re-embed
+    RGBA PNGs in the ICO (or drop the file) before the next build gate / the
+    e2e lane (which needs `next start`). The e2e prereqs (build + dev-DB
+    migrations) were therefore NOT re-runnable here; M3c adds no UI surface.
+- **Next: M4** — notifications (inbox + web push + deliveries/DLQ UI): the
+  `reminderMarker` activity is the booking-reminder seam to replace/wrap with
+  real delivery, and the signal client stamps `at` server-side. M3c's client
+  contract for M4 user-facing routes: call `bookWeek` (direct +
+  `startWorkflow("BookingWorkflow", { args: [{ booking: <bookWeek result>,
+  week, actorUserId }] })` when the seed is pending) and SIGNAL the workflow
+  (veto/approve/decline/finalize with `{actorUserId, at}` server-stamped) +
+  the `bookingStatus` query; `releaseBooking` stays the governance release.
+  M4 must NEVER call `finalizeBooking` (or reach a DB commit for pending
+  bookings by any other path) — it is worker-side only, and the static scan
+  in `booking.test.ts` fails the suite if that ever changes. M2c follow-up #3
+  (materialize off GET into an admin action) also stays open with M3/M4.
+- 363 tests green (`npm run test`), typecheck/lint clean; the web `build`
+  gate is green for M3c code but HEAD itself fails on the favicon defect
+  recorded in the M3c entry above. e2e lane not re-run (no UI surface added;
+  its `next build` prereq is currently the favicon breakage).
+  The 259/352 in earlier entries are those milestones' historical counts.
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
@@ -247,3 +350,21 @@
 > milestone brief. Finish with the standard Report (what changed, commands +
 > results, deviations, Lessons candidate) and leave the tree clean; do not
 > commit or push.
+
+## Self-observation (where a "Lessons candidate" goes)
+
+Two sinks, checked at the END of every milestone round:
+
+1. **Repo-lessons** — anything future builders of THIS repo would thank you
+   for (tool traps, contract ambiguities, test-harness quirks): append 1–3
+   bullets to `docs/lessons.md` (create if absent; keep it homelab-neutral —
+   no host paths, no infra details). This file is tracked and commits with the
+   milestone you're on.
+2. **Env notes** — observations about your sandbox and the fleet tooling
+   around you (runner container, DB sidecar, brief friction, permission
+   prompts that felt wrong, "I wish the harness did X"): append dated bullets
+   to `.opencode/env-notes.md` (gitignored; untracked is the point). The
+   controller reads that file after each round and owns acting on it — you
+   propose, never self-configure. Do not edit anything under `.opencode/`
+   other than appending notes there; config, plugins and skills are
+   policy-denied by design and are the controller's + operator's lane.
