@@ -22,12 +22,21 @@
   allocate/release/list over `week_reservations` rows with `household_id`
   set, typed errors, savepoint-guarded unique-index race) with integration
   tests against real Postgres, incl. a predicate-free cross-tenant RLS scan.
-- **Next: M2c** — the week-grid UI (+ open-week materialization, the surface
-  M2b deliberately left out). **M2c carries two inherited test follow-ups:**
-  (1) deterministic coverage of the savepoint race branch in `allocateWeeks`
-  (forced interleave or repeated-race instrumentation — the current
-  concurrency test passes through either branch), and (2) a `releaseWeeks`
-  mixed valid/invalid list case.
+- **M2c done**: week-grid UI + open-week materialization — `src/domain/weeks.ts`
+  (Tuesday-start/ISO-season math), `src/domain/grid.ts` (policy-mapped cell
+  model), `src/db/grid.ts` (`materializeSeason` idempotent ON CONFLICT,
+  `listSeasonWeeks`, `getActorFacts`, `getCabin`), RSC page under
+  `src/app/t/[tenantId]/week-grid/`; both inherited M2b test follow-ups
+  landed (deterministic savepoint race; `releaseWeeks` mixed list). 259
+  tests green; q4 review approve with 4 minors → **M3 follow-ups**:
+  (1) add the Playwright lane and cover the real page (adjudicated
+  deviation — UI milestones need browser specs per PLAN §14);
+  (2) map FK violations in `materializeSeason` to a typed error like
+  `allocations.ts` does; (3) move materialization off GET into an admin
+  action when server actions land; (4) grid badges are display-only — do
+  NOT treat them as booking authority until a user→household membership
+  link exists (today only a lineage anchor resolves to a household).
+- **Next: M3** (booking actions over the grid; see follow-ups above).
 - 217 tests green (`npm run test`), typecheck/lint clean.
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
