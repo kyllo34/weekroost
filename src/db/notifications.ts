@@ -476,7 +476,7 @@ export async function upsertPushSubscription(
           auth: input.auth,
           valid: true,
         })
-        .onConflict({
+        .onConflictDoUpdate({
           target: [pushSubscriptions.tenantId, pushSubscriptions.endpoint],
           set: {
             userId: input.userId,

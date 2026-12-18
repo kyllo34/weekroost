@@ -27,7 +27,7 @@ const MINUTE = 60_000;
 const iso = (offsetMs: number) =>
   new Date(Date.parse(T0) + offsetMs).toISOString();
 
-const failedAt = (attempts: number, now = T0): DeliveryState =>
+const failedAt = (attempts: number): DeliveryState =>
   Object.freeze({ status: "failed", attempts, nextAttemptAt: iso(retryDelayMs(attempts)) });
 
 /** One failed attempt at T0 from a fresh start: the canonical `failed` row. */

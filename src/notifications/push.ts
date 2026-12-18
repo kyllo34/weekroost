@@ -119,9 +119,12 @@ export function vapidAuthorization(
 ): string {
   const audience = new URL(endpoint).origin;
   const privateKey = crypto.createPrivateKey(keys.privateKey);
-  const header = b64u(JSON.stringify({ typ: "JWT", alg: "ES256" }));
+  const header = b64u(Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" }), "utf8"));
   const claims = b64u(
-    JSON.stringify({ aud: audience, exp: Math.floor(now + VAPID_VALIDITY_S) }),
+    Buffer.from(
+      JSON.stringify({ aud: audience, exp: Math.floor(now + VAPID_VALIDITY_S) }),
+      "utf8",
+    ),
   );
   const signingInput = `${header}.${claims}`;
   const der = crypto.sign("sha256", Buffer.from(signingInput, "utf8"), {

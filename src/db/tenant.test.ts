@@ -93,6 +93,8 @@ describe("migrations", () => {
       "cabins",
       "households",
       "memberships",
+      "notification_deliveries", // M4 (migration 0002)
+      "push_subscriptions", // M4 (migration 0002)
       "session",
       "tenants",
       "user",
@@ -111,8 +113,10 @@ describe("migrations", () => {
         "cabins",
         "memberships",
         "week_reservations",
+        "notification_deliveries", // M4 (migration 0002) — append-only, DELETE revoked
+        "push_subscriptions", // M4 (migration 0002) — history kept via valid=false
       ]}) and relkind = 'r'`;
-    expect(rels).toHaveLength(5);
+    expect(rels).toHaveLength(7);
     for (const rel of rels) {
       expect(rel.relrowsecurity, `${rel.relname} RLS`).toBe(true);
       expect(rel.relforcerowsecurity, `${rel.relname} FORCE RLS`).toBe(true);
