@@ -3,7 +3,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import type { ActorFacts, ConsentMode } from "../domain/policy";
 import { isTuesdayStart, seasonWeekStarts } from "../domain/weeks";
 import type { WeekRowFacts } from "../domain/grid";
-import { InvalidWeekError } from "./allocations";
+import { CrossTenantRefError, InvalidWeekError } from "./allocations";
 import { drizzleScoped, withTenant, type TenantScope } from "./client";
 import { cabins, households, memberships, weekReservations } from "./schema";
 
@@ -43,6 +43,11 @@ import { cabins, households, memberships, weekReservations } from "./schema";
 
 /** Constraint/error mapping is shared with the allocations service. */
 const SQLSTATE_UNIQUE = "23505";
+const SQLSTATE_FK = "23503";
+// Same constraint names (migrations 0001) and same typed-error mapping as
+// allocations.ts: a season request pointing at another tenant's (or a
+// nonexistent) cabin is a cross-tenant reference, not an opaque DB error.
+const CABIN_FK = "week_reservations_tenant_cabin_fk";
 
 /** Raised when a season request names neither a season year nor a week list. */
 export class EmptySeasonError extends Error {
@@ -57,14 +62,35 @@ interface ScopeInput {
   scope?: Pick<TenantScope, "withTenant">;
 }
 
-function sqlErrorCode(e: unknown): string | null {
+/**
+ * Pull the SQLSTATE + constraint name off a driver error — the same cause-
+ * chain walk allocations.ts uses (drizzle wraps driver errors, so the
+ * PostgresError fields may live on `cause`).
+ */
+function sqlError(
+  e: unknown,
+): { code: string; constraint: string } | null {
   for (
     let cur: unknown = e, depth = 0;
     depth < 5 && cur && typeof cur === "object";
     depth += 1, cur = (cur as { cause?: unknown }).cause
   ) {
-    const code = (cur as { code?: unknown }).code;
-    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+    const o = cur as {
+      code?: unknown;
+      constraint_name?: unknown;
+      constraint?: unknown;
+    };
+    if (typeof o.code === "string" && /^[0-9A-Z]{5}$/.test(o.code)) {
+      return {
+        code: o.code,
+        constraint:
+          typeof o.constraint_name === "string"
+            ? o.constraint_name
+            : typeof o.constraint === "string"
+              ? o.constraint
+              : "",
+      };
+    }
   }
   return null;
 }
@@ -132,13 +158,23 @@ export async function materializeSeason(
     );
     return created.map((r) => r.weekStart);
   } catch (e) {
-    // Defensive: DO NOTHING should skip races, so a unique violation here would
-    // mean an unexpected key clash — surface it plainly rather than swallow it.
-    if (sqlErrorCode(e) === SQLSTATE_UNIQUE) {
+    const db = sqlError(e);
+    // Defensive: DO NOTHING should skip races, so a unique violation here
+    // would mean an unexpected key clash — surface it plainly rather than
+    // swallow it.
+    if (db?.code === SQLSTATE_UNIQUE) {
       throw new Error(
         `materializeSeason: unexpected unique violation for tenant ${input.tenantId}`,
         { cause: e },
       );
+    }
+    // RLS does not constrain FK values: a season request naming another
+    // tenant's (or a nonexistent) cabin is rejected by the composite
+    // (tenant_id, cabin_id) FK at insert. Map it to the same typed error the
+    // allocations service uses for its FK constraints (M2c follow-up #2) so
+    // callers never depend on the driver's error shape.
+    if (db?.code === SQLSTATE_FK && db.constraint === CABIN_FK) {
+      throw new CrossTenantRefError();
     }
     throw e;
   }

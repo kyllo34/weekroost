@@ -45,6 +45,77 @@ jobs:
       - run: npm run test
       - run: npm run build
 
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The official Playwright image bakes the browsers the pinned
+    # @playwright/test expects — bump this tag together with the devDependency
+    # (they version-lock, same reason the pin is exact).
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+    services:
+      # Same dev role bootstrap and disposable credentials as the quality
+      # job / compose/dev.yml. Inside a job container the service is reached
+      # by its name (`appdb`), not `localhost`.
+      appdb:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: weekroost
+          POSTGRES_PASSWORD: weekroost
+          POSTGRES_DB: weekroost
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U weekroost"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://weekroost:weekroost@appdb:5432/weekroost
+      DATABASE_APP_URL: postgresql://weekroost_app:weekroost_app@appdb:5432/weekroost
+      # Fixed disposable lane secret (≥32 chars per src/lib/env.ts) — the same
+      # fixture value playwright.config.ts defaults to. Never a real secret.
+      BETTER_AUTH_SECRET: e2e-lane-secret-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      # npm ci first: the role bootstrap below runs through the repo's own
+      # postgres driver, which lives in node_modules (on a fresh runner the
+      # import fails without this).
+      - run: npm ci
+      - name: Bootstrap dev roles (canonical init SQL, same file the dev image bakes)
+        # psql isn't in the Playwright image, so apply the one canonical
+        # bootstrap file through the repo's own postgres driver — byte-identical
+        # SQL, no second bootstrap path invented here. Must stay BEFORE
+        # db:migrate: its ALTER DEFAULT PRIVILEGES only covers objects created
+        # after it runs, so the request role gets grants on the migrated
+        # tables.
+        run: |
+          node -e '(async () => {
+            const fs = require("node:fs");
+            const { default: postgres } = await import("postgres");
+            const sql = postgres(process.env.DATABASE_URL, { max: 1 });
+            await sql.unsafe(fs.readFileSync("compose/init/001-roles.sql", "utf8"));
+            await sql.end();
+          })();'
+      - name: Apply migrations (owner role, dev database)
+        run: npm run db:migrate
+      - run: npm run build
+      - name: Playwright e2e (week-grid browser lane)
+        run: npx playwright test
+      - name: Upload Playwright report on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   secret-scan:
     runs-on: ubuntu-latest
     # gitleaks-action posts PR annotations on pull_request runs; the default
