@@ -419,6 +419,135 @@ export const pushSubscriptions = pgTable(
   ],
 );
 
+/**
+ * The annual-draft HEADER (M5b-1, PLAN §6): one row per (tenant, season) —
+ * the durable receipt of an `AnnualDraft` run. The session TIMING lives in the
+ * Temporal workflow (M5b-2); this table records what was decided: the season
+ * being drafted, the deadline stamp the workflow opened the sessions with, who
+ * started it, and the lifecycle (`collecting` → `closed`, flipped ONLY by
+ * `publishDraft`). `UNIQUE (tenant_id, season_year)` makes the start
+ * idempotent — re-opening a season returns the existing draft, never an error.
+ *
+ * Reference integrity (standing decision #3): `(tenant_id, id)` carries the
+ * composite-FK target key for `annual_draft_picks`; `started_by` is a plain
+ * global-identity FK (like memberships/notification recipients) with SET NULL
+ * so deleting the starter's account un-attributes the draft, not deletes it.
+ */
+export const annualDrafts = pgTable(
+  "annual_drafts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    /** The season being drafted (an ISO year; positive — CHECK'd). */
+    seasonYear: integer("season_year").notNull(),
+    /** Lifecycle: `collecting` while turns resolve, `closed` once published. */
+    status: text("status").notNull().default("collecting"),
+    /** The session-deadline stamp the workflow opened the draft with (the
+     *  workflow owns per-session timing; this is the durable opening record). */
+    sessionDeadline: timestamp("session_deadline", { withTimezone: true }).notNull(),
+    /** The auth user who started the draft; NULL when their account is gone. */
+    startedBy: uuid("started_by").references(() => authUsers.id, {
+      onDelete: "set null",
+    }),
+    /** When `publishDraft` closed it; NULL while collecting. */
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    uniqueIndex("annual_drafts_tenant_season_year_key").on(
+      t.tenantId,
+      t.seasonYear,
+    ),
+    // Composite-FK target key (standing decision #3), same shape as
+    // households/cabins' `(tenant_id, id)` keys.
+    unique("annual_drafts_tenant_id_id_key").on(t.tenantId, t.id),
+    check(
+      "annual_drafts_status_valid",
+      sql`${t.status} in ('collecting', 'closed')`,
+    ),
+    check(
+      "annual_drafts_season_year_positive",
+      sql`${t.seasonYear} > 0`,
+    ),
+  ],
+);
+
+/**
+ * One resolved pick of an annual draft (M5b-1, PLAN §6): the durable receipt
+ * of a household's session outcome — `picked` when the household submitted its
+ * weeks in turn, `fallback` when its session expired and the machine handed it
+ * last season's unclaimed weeks. These rows are the RECEIPTS `publishDraft`
+ * replays into `week_reservations`; the machine's claim/order guarantees are
+ * enforced upstream (the pure domain + the workflow's sequential turns), and
+ * `UNIQUE (tenant, draft, household, week_start)` structurally prevents one
+ * household from recording the same week twice.
+ *
+ * Append-only by contract: the request role gets DELETE revoked in the
+ * migration appendix — picks are the audit trail of what each session decided;
+ * corrections happen by publishing nothing (a failed publish leaves every row
+ * standing) or by a new draft. Reference integrity (standing decision #3):
+ * composite FKs pair `tenant_id` with the draft/household references — a
+ * pointer at another tenant's draft or lineage fails at insert under any GUC
+ * setting. Deleting a draft cascades its receipts; deleting a lineage is
+ * rejected while its picks stand (NO ACTION — the history outlives the roster,
+ * mirroring week_reservations' household FK).
+ */
+export const annualDraftPicks = pgTable(
+  "annual_draft_picks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    draftId: uuid("draft_id").notNull(),
+    householdId: uuid("household_id").notNull(),
+    /** Canonical Tuesday-start week date (Tue → Mon week, PLAN §3). */
+    weekStart: date("week_start").notNull(),
+    /** How the session resolved: explicit submission vs auto-fallback. */
+    source: text("source").notNull(),
+    /** The machine event's instant (submission / expiry — stamped upstream). */
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    uniqueIndex("annual_draft_picks_draft_household_week_key").on(
+      t.tenantId,
+      t.draftId,
+      t.householdId,
+      t.weekStart,
+    ),
+    foreignKey({
+      name: "annual_draft_picks_tenant_draft_fk",
+      columns: [t.tenantId, t.draftId],
+      foreignColumns: [annualDrafts.tenantId, annualDrafts.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "annual_draft_picks_tenant_household_fk",
+      columns: [t.tenantId, t.householdId],
+      foreignColumns: [households.tenantId, households.id],
+    }),
+    // Tuesday-start canonical: same CHECK as week_reservations (PLAN §3).
+    check(
+      "annual_draft_picks_week_start_is_tuesday",
+      sql`extract(isodow from ${t.weekStart}) = 2`,
+    ),
+    check(
+      "annual_draft_picks_source_valid",
+      sql`${t.source} in ('picked', 'fallback')`,
+    ),
+  ],
+);
+
 export type Tenant = typeof tenants.$inferSelect;
 export type AuthUser = typeof authUsers.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
@@ -427,3 +556,5 @@ export type Cabin = typeof cabins.$inferSelect;
 export type WeekReservation = typeof weekReservations.$inferSelect;
 export type NotificationDelivery = typeof notificationDeliveries.$inferSelect;
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
+export type AnnualDraft = typeof annualDrafts.$inferSelect;
+export type AnnualDraftPick = typeof annualDraftPicks.$inferSelect;

@@ -90,6 +90,8 @@ describe("migrations", () => {
       where table_schema = 'public' order by table_name`;
     expect(tables.map((t) => t.table_name)).toEqual([
       "account",
+      "annual_draft_picks", // M5b-1 (migration 0003) — append-only receipts
+      "annual_drafts", // M5b-1 (migration 0003)
       "cabins",
       "households",
       "memberships",
@@ -115,8 +117,10 @@ describe("migrations", () => {
         "week_reservations",
         "notification_deliveries", // M4 (migration 0002) — append-only, DELETE revoked
         "push_subscriptions", // M4 (migration 0002) — history kept via valid=false
+        "annual_drafts", // M5b-1 (migration 0003)
+        "annual_draft_picks", // M5b-1 (migration 0003) — append-only, DELETE revoked
       ]}) and relkind = 'r'`;
-    expect(rels).toHaveLength(7);
+    expect(rels).toHaveLength(9);
     for (const rel of rels) {
       expect(rel.relrowsecurity, `${rel.relname} RLS`).toBe(true);
       expect(rel.relforcerowsecurity, `${rel.relname} FORCE RLS`).toBe(true);
