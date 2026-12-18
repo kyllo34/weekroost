@@ -15,6 +15,13 @@
       "when": 1797383186487,
       "tag": "0001_lush_proteus",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797620718365,
+      "tag": "0002_right_karen_page",
+      "breakpoints": true
     }
   ]
 }

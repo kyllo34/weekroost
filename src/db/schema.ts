@@ -4,6 +4,7 @@ import {
   check,
   date,
   foreignKey,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -294,9 +295,135 @@ export const weekReservations = pgTable(
   ],
 );
 
+/**
+ * One notification delivery attempt-track (M4, PLAN §5/§8): the row the
+ * inbox renders and the DLQ view manages. `state`/`attempts`/`last_error`
+ * follow the PURE machine in `src/domain/notification.ts` (pending →
+ * delivered | failed → retrying → dead) — the DB never free-forms the
+ * lifecycle. `payload` carries the composed title/body for rendering;
+ * `payload_ref` names what the notification points at (the booking week —
+ * the same week-ref the dedupe key is built from).
+ *
+ * Double-notification is structurally impossible: UNIQUE (tenant, dedupe_key)
+ * with dedupe = week-ref × event × channel × recipient (M4 brief; PLAN §9's
+ * double-tap rule extended to delivery). Signal redelivery, a replayed
+ * marker activity or a manual re-send collide on the one row.
+ *
+ * Append-only by contract: the request role gets SELECT/INSERT/UPDATE (state
+ * transitions, read receipts) but NOT DELETE — the delivery history is the
+ * audit trail of the notification pipeline (least privilege enforced by the
+ * migration's REVOKE).
+ *
+ * `actorUserId` records WHO caused the notification when a human did it
+ * (the approver who approved/declined, the anchor who vetoed) — the durable
+ * answer to M3c review's "approver identity lives only in Temporal history"
+ * question (M4 adjudication, see the milestone report).
+ */
+export const notificationDeliveries = pgTable(
+  "notification_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    /** The recipient (global identity — plain FK like memberships). */
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => authUsers.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    channel: text("channel").notNull(),
+    /** The delivery machine's status (domain/notification.ts). */
+    state: text("state").notNull().default("pending"),
+    /** Rendered content + machine-readable context for the inbox UI. */
+    payload: jsonb("payload").notNull().default({}),
+    /** What this points at: "booking:<cabinId>:<weekStart>". */
+    payloadRef: text("payload_ref").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    /** When a scheduled retry is due (the delivery machine's timer, made
+     *  durable — the reconciliation query for a retrier reads exactly this). */
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    dedupeKey: text("dedupe_key").notNull(),
+    /** Human actor who caused this notification, when one did (see header). */
+    actorUserId: uuid("actor_user_id").references(() => authUsers.id, {
+      onDelete: "set null",
+    }),
+    /** Read receipt (per recipient — the inbox's unread badge). */
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    uniqueIndex("notification_deliveries_tenant_dedupe_key").on(
+      t.tenantId,
+      t.dedupeKey,
+    ),
+    check(
+      "notification_deliveries_kind_valid",
+      sql`${t.kind} in ('notice_started', 'approval_requested', 'reminder', 'booking_confirmed', 'booking_cancelled', 'booking_declined', 'booking_expired')`,
+    ),
+    check(
+      "notification_deliveries_channel_valid",
+      sql`${t.channel} in ('in_app', 'web_push', 'email')`,
+    ),
+    check(
+      "notification_deliveries_state_valid",
+      sql`${t.state} in ('pending', 'delivered', 'failed', 'retrying', 'dead')`,
+    ),
+    check(
+      "notification_deliveries_attempts_nonnegative",
+      sql`${t.attempts} >= 0`,
+    ),
+  ],
+);
+
+/**
+ * One web-push subscription endpoint per user (M4, PLAN §8). The client's
+ * PushSubscription keys live here verbatim (endpoint + p256 + auth); the
+ * tenant scoping is what keeps one deployment's users from being pushed by
+ * another tenant's workflow. `endpoint` is unique per tenant (re-subscribing
+ * upserts in place). Sensitive material, and part of the delivery audit
+ * trail: the request role may INSERT/SELECT/UPDATE but not DELETE — "gone"
+ * endpoints and unsubscriptions flip `valid` to false instead.
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => authUsers.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    /** False once the push service reports the endpoint gone (GONE handling)
+     *  or the user unsubscribes — rows are never deleted (see header). */
+    valid: boolean("valid").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    uniqueIndex("push_subscriptions_tenant_endpoint_key").on(
+      t.tenantId,
+      t.endpoint,
+    ),
+  ],
+);
+
 export type Tenant = typeof tenants.$inferSelect;
 export type AuthUser = typeof authUsers.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type Household = typeof households.$inferSelect;
 export type Cabin = typeof cabins.$inferSelect;
 export type WeekReservation = typeof weekReservations.$inferSelect;
+export type NotificationDelivery = typeof notificationDeliveries.$inferSelect;
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;

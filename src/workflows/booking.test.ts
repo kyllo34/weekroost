@@ -1,16 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, normalize } from "node:path";
 
 import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import type { SignalDefinition, WorkflowHandle } from "@temporalio/client";
+import type { WorkerOptions } from "@temporalio/worker";
 import { Worker, bundleWorkflowCode } from "@temporalio/worker";
 
 import { startBooking, type BookingState } from "../domain/booking";
 import { allocateWeeks } from "../db/allocations";
-import { bookWeek } from "../db/bookings";
+import { bookWeek, BookingConflictError } from "../db/bookings";
 import { createTenantScope, type TenantScope } from "../db/client";
 import {
   dropScratch,
@@ -145,6 +154,7 @@ beforeAll(async () => {
 async function withEnv<T>(
   activities: BookingActivities,
   fn: (env: TestWorkflowEnvironment) => Promise<T>,
+  workerOptions: Partial<WorkerOptions> = {},
 ): Promise<T> {
   const env = await TestWorkflowEnvironment.createTimeSkipping();
   const worker = await Worker.create({
@@ -153,6 +163,7 @@ async function withEnv<T>(
     taskQueue: TASK_QUEUE,
     workflowBundle: bundle,
     activities,
+    ...workerOptions,
   });
   try {
     return await runWorker(worker, () => fn(env));
@@ -386,6 +397,132 @@ describe("approval — 7-day durable window + reminder", () => {
 });
 
 // ---------------------------------------------------------------------------
+// (c0) M3c-review test-gap carry-forwards (M4 Phase 0): the deadline-edge
+//      seeds, the non-retryable attempt bound, and the forced replay.
+// ---------------------------------------------------------------------------
+
+describe("deadline edges, retry policy and replay (M3c carry-forwards)", () => {
+  it(
+    "notice seed already PAST the deadline → expire→confirmed→finalize once, immediately",
+    async () => {
+      // The `nextTimer === null` branch of the loop with the auto-confirm
+      // verdict: the machine's expire confirms, and the workflow commits —
+      // the guard's contract is exercised HERE (a no-op or non-terminal
+      // expire in this branch throws by the loop-guard, failing this test).
+      const spies = makeSpies();
+      await withEnv(spies.activities, async (env) => {
+        const handle = await startBookingWorkflow(env, seed("notice", PAST_START));
+        const result = await handle.result();
+
+        expect(result.state).toMatchObject({ status: "confirmed" });
+        expect(result.finalized).toBe(true);
+        expect(spies.log.finalize).toHaveLength(1);
+        expect(spies.log.reminders).toEqual([]); // notice has no reminder
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "approval seed already INSIDE [reminder, deadline) → no spurious reminder, then expire",
+    async () => {
+      // Seeded so the +5 d reminder is already behind the machine and only
+      // the 7 d deadline remains: `nextTimer` must point AT the deadline and
+      // the reminder marker must NEVER run (a reminder after its own
+      // deadline is worse than none — it re-pings a decision that is about
+      // to expire).
+      const spies = makeSpies();
+      await withEnv(spies.activities, async (env) => {
+        const now = await env.currentTimeMs();
+        const start = new Date(now - 5.5 * DAY).toISOString(); // reminder at −0.5 d, deadline at +1.5 d
+        const handle = await startBookingWorkflow(env, seed("approval", start));
+
+        const result = await handle.result(); // auto-skip past the deadline
+
+        expect(result).toEqual({
+          state: expect.objectContaining({ status: "expired" }),
+          finalized: false,
+        });
+        expect(spies.log.reminders).toEqual([]); // NO spurious reminder
+        expect(spies.log.finalize).toEqual([]); // expired has no DB state
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "a non-retryable verdict fails the workflow after exactly ONE attempt (no 5-attempt churn)",
+    async () => {
+      // The retry POLICY proof: the workflow marks the typed verdicts
+      // non-retryable, so a refused commit surfaces as a workflow failure
+      // after a single activity attempt — retrying a policy verdict five
+      // times would be churn, and the 180 s budget below would expose that.
+      const log: SpyLog = { finalize: [], reminders: [] };
+      const spies = {
+        log,
+        activities: {
+          ...makeSpies().activities,
+          finalizeBooking: async (input: BookingActivityInput) => {
+            log.finalize.push(input);
+            throw new BookingConflictError(input.weekStart);
+          },
+        } satisfies BookingActivities,
+      };
+      await withEnv(spies.activities, async (env) => {
+        const start = await anchoredStart(env);
+        const handle = await startBookingWorkflow(env, seed("notice", start));
+
+        const outcome = await handle
+          .result()
+          .then((r) => ({ failed: false, r }))
+          .catch(() => ({ failed: true }));
+
+        expect(outcome.failed).toBe(true); // visible failure, standing decision 2
+        expect(spies.log.finalize).toHaveLength(1); // exactly ONE attempt
+      });
+    },
+    180_000,
+  );
+
+  it(
+    "FORCED replay: every task runs uncached from history — the run converges to ONE reminder and ONE commit",
+    async () => {
+      // Replay-forcing, not a worker kill: the ephemeral time-skipping test
+      // server dispatches a run's tasks to the single worker that first
+      // claimed it (a second worker — same or fresh connection — provably
+      // never receives them, verified while writing this suite), so the
+      // honest restart-mid-run equivalent is disabling the workflow cache:
+      // every task — the reminder task, the approve task, the commit task —
+      // re-executes the workflow function from full history, exactly what a
+      // restarted worker does. A non-replay-safe workflow re-fires the
+      // reminder or double-commits here; the machine's identity no-ops +
+      // recorded-activity delivery make it invisible.
+      const spies = makeSpies();
+      await withEnv(
+        spies.activities,
+        async (env) => {
+          const start = await anchoredStart(env);
+          const handle = await startBookingWorkflow(env, seed("approval", start));
+
+          await env.sleep("6 days"); // crosses the +5 d reminder
+          expect(spies.log.reminders).toHaveLength(1);
+
+          await handle.signal(approveSignal, at(6 * DAY + HOUR, start));
+          const result = await handle.result();
+
+          expect(result.state).toMatchObject({ status: "confirmed" });
+          expect(result.finalized).toBe(true);
+          expect(spies.log.finalize).toHaveLength(1); // one commit across replays
+          expect(spies.log.reminders).toHaveLength(1); // replays do not re-fire
+        },
+        { maxCachedWorkflows: 0, nonStickyToStickyPollRatio: 100 },
+      );
+    },
+    180_000,
+  );
+});
+
+// ---------------------------------------------------------------------------
 // (c) duplicate + out-of-order signals converge
 // ---------------------------------------------------------------------------
 
@@ -456,47 +593,402 @@ describe("signal idempotence (PLAN §9 — retries, duplicates, late arrivals)",
 });
 
 // ---------------------------------------------------------------------------
-// (d) static evidence for review condition (c): finalizeBooking is imported
-//     ONLY by worker-side modules, never by anything under src/app/.
+// (d) Static evidence for review condition (c) — M4-HARDENED (the M3c
+//     review's BINDING carry-forward). The M3c guard was a token tripwire:
+//     namespace bindings (`import * as svc from "../db/bookings"`),
+//     `import(...)`, `require(...)`, re-export wrappers, `.js/.mjs` modules,
+//     and `"use server"` files OUTSIDE `src/app` all slipped past it. The
+//     hardened guard is SPECIFIER-based — three rules, ONE parameterized
+//     scan, run identically over the repo tree and a bypass-fixture tree, so
+//     the fixture test proves the SHIPPED guard rather than a parallel one:
+//
+//   A. Finalize-capable bindings. Every module under `src` with a
+//      bundler-resolvable extension (ts/tsx/js/jsx/mjs/cjs — the old scan
+//      saw only ts/tsx) is parsed for import / export-from / dynamic-import /
+//      require specifiers that RESOLVE (relative or `@/`-aliased) to the
+//      bookings module. Each reference is classified by the binding it
+//      creates: namespace bindings, `export *`, whole-module
+//      `import(...)`/`require(...)`, and any clause naming `finalizeBooking`
+//      (also via an `as` alias) reach the commit and are allowed ONLY on the
+//      worker side (`src/activities/booking.ts`) or in test files. A clause
+//      that CANNOT reach the commit — `import { bookWeek }`, the sanctioned
+//      user-facing entry per the M3c client contract — passes anywhere.
+//   B. Web-surface tokens. Every module under `src/app/` AND every
+//      `"use server"` module ANYWHERE in `src`, of ANY extension, must not
+//      reference `finalizeBooking` or the Temporal SDK at all.
+//   C. Reachability. The transitive import closure of those surfaces —
+//      static, re-export, dynamic and require edges, FAIL-CLOSED on an
+//      unresolvable relative/aliased specifier — must never include a
+//      worker-side module (`activities/`, `workflows/`, `temporal/`) or any
+//      test file. (The bookings module itself is a legal surface target:
+//      the sanctioned `bookWeek` entry lives there; what must stay
+//      unreachable is the worker graph and the commit-binding forms of A/B.)
+//
+// The fixture tree lives OUTSIDE the repo (the env-approved /tmp/opencode
+// scratch) on purpose: a planted bypass file inside `src` would pollute every
+// other lane's file walks and the typecheck; this tree exists only while the
+// suite runs, and the scan reads it through the exact same code path as the
+// repo tree.
 // ---------------------------------------------------------------------------
 
-describe("static import scan (review I-2c)", () => {
-  const listTsFiles = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) return listTsFiles(path);
-      return /\.(ts|tsx)$/.test(entry.name) ? [path] : [];
+describe("static import scan (review I-2c, M4-hardened)", () => {
+  const MODULE_EXT = /\.(?:mjs|cjs|js|jsx|ts|tsx)$/;
+  const FIXTURES_ROOT = "/tmp/opencode/weekroost-guard-fixtures";
+
+  const listModuleFiles = (root: string): string[] =>
+    readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+      const path = `${root}/${entry.name}`;
+      if (entry.isDirectory()) return listModuleFiles(path);
+      return MODULE_EXT.test(entry.name) ? [path] : [];
     });
 
-  /** Files whose IMPORT SPECIFIERS (not comments) pull `finalizeBooking`. */
-  const finalizeImporters = (): string[] => {
-    const importRe =
-      /import\s+[^;]*?\{[^}]*\bfinalizeBooking\b[^}]*\}\s*from\s*["'][^"']*\/?bookings["']/;
-    return listTsFiles("src")
-      .filter((file) => importRe.test(readFileSync(file, "utf8")))
-      .sort();
+  const isTestFile = (file: string): boolean => /\.test\.tsx?$/.test(file);
+
+  /** Comments blanked; STRING LITERALS are kept (specifiers live in them).
+   *  The old guard's doc-comment false-positive class is gone. */
+  const stripComments = (text: string): string => {
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+      const two = text.slice(i, i + 2);
+      if (two === "//") {
+        const nl = text.indexOf("\n", i);
+        i = nl === -1 ? text.length : nl;
+      } else if (two === "/*") {
+        const end = text.indexOf("*/", i + 2);
+        i = end === -1 ? text.length : end + 2;
+        out += "\n";
+      } else {
+        out += text[i];
+        i += 1;
+      }
+    }
+    return out;
   };
 
-  it("finalizeBooking is imported only by worker-side modules (activities) and its own suite", () => {
-    expect(finalizeImporters()).toEqual([
-      "src/activities/booking.ts", // the workflow-side commit path
-      "src/db/bookings.test.ts", // the M3b service's own suite
-    ]);
+  /** Does a binding clause name the commit — directly or via `as` alias? */
+  const namesFinalize = (clause: string): boolean =>
+    /(?:^|[{,\s])finalizeBooking(?:\s+as\s+[\w$]+)?\s*(?:[,}]|$)/.test(
+      clause,
+    );
+
+  /** One module reference: the specifier and whether its binding can reach
+   *  `finalizeBooking` (rule A's classification). */
+  interface ModuleRef {
+    spec: string;
+    finalize: boolean;
+  }
+
+  const moduleRefs = (code: string): ModuleRef[] => {
+    const refs: ModuleRef[] = [];
+    // `import … from "…"` — the clause decides the binding: `*` (namespace,
+    // with or without a default) reaches everything; a `{ … }` clause reaches
+    // the commit only if it names it; a bare default binds only the default.
+    for (const m of code.matchAll(
+      /\bimport\s+([^;]*?)\s+from\s*["']([^"']+)["']/g,
+    )) {
+      const clause = m[1];
+      refs.push({
+        spec: m[2],
+        finalize: /\*/.test(clause) || namesFinalize(clause),
+      });
+    }
+    // Whole-module acquisitions: dynamic import + require (namespace object).
+    for (const m of code.matchAll(
+      /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+    )) {
+      refs.push({ spec: m[1], finalize: true });
+    }
+    for (const m of code.matchAll(
+      /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
+    )) {
+      refs.push({ spec: m[1], finalize: true });
+    }
+    // Re-exports: `export * [as x] from` re-exports the whole module;
+    // `export { … } from` re-exports exactly the listed names.
+    for (const m of code.matchAll(
+      /\bexport\s+\*\s*(?:as\s+[\w$]+\s+)?from\s*["']([^"']+)["']/g,
+    )) {
+      refs.push({ spec: m[1], finalize: true });
+    }
+    for (const m of code.matchAll(
+      /\bexport\s+\{([^}]*)\}\s*from\s*["']([^"']+)["']/g,
+    )) {
+      refs.push({ spec: m[2], finalize: namesFinalize(m[1]) });
+    }
+    // Side-effect import: an edge (its module code executes) but no binding.
+    for (const m of code.matchAll(
+      /(?:^|[;{}\n])\s*import\s*["']([^"']+)["']/g,
+    )) {
+      refs.push({ spec: m[1], finalize: false });
+    }
+    return refs;
+  };
+
+  type Resolved =
+    | { kind: "file"; path: string }
+    | { kind: "external" }
+    | { kind: "unresolved" };
+
+  /** Try the extensions a bundler resolves for one base path. */
+  const probe = (base: string): Resolved => {
+    for (const candidate of [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      `${base}.js`,
+      `${base}.jsx`,
+      `${base}.mjs`,
+      `${base}.cjs`,
+      `${base}/index.ts`,
+      `${base}/index.tsx`,
+      `${base}/index.js`,
+      `${base}/index.mjs`,
+    ]) {
+      if (existsSync(candidate)) return { kind: "file", path: candidate };
+    }
+    return { kind: "unresolved" };
+  };
+
+  /** `@/…` honours the tsconfig paths alias; `./`/`../` resolve against the
+   *  importer; bare specifiers are packages (walk stops there). */
+  const resolveSpecifier = (
+    spec: string,
+    importer: string,
+    srcDir: string,
+  ): Resolved => {
+    if (spec.startsWith("@/")) return probe(join(srcDir, spec.slice(2)));
+    if (spec.startsWith(".")) {
+      return probe(normalize(join(dirname(importer), spec)));
+    }
+    return { kind: "external" };
+  };
+
+  /** Worker-side graph — must never appear in a web-surface closure. */
+  const WORKER_FILE = /(^|\/)src\/(activities|workflows|temporal)\//;
+  /** The ONLY production file allowed a finalize-capable bookings binding. */
+  const WORKER_FINALIZE_HOME = /(^|\/)src\/activities\/booking\.ts$/;
+
+  interface GuardFinding {
+    file: string;
+    rule: "A" | "B" | "C";
+    detail: string;
+  }
+
+  /** The shipped guard. `srcDir` is the source root of the tree to scan —
+   *  `"src"` for the repo, `"<fixtures>/src"` for the fixture tree; files
+   *  are addressed repo-style under it in both cases. */
+  const guardFindings = (srcDir: string): GuardFinding[] => {
+    const bookings = probe(join(srcDir, "db", "bookings"));
+    if (bookings.kind !== "file") {
+      throw new Error(
+        `guard scan: cannot locate the bookings module under ${srcDir}`,
+      );
+    }
+    const files = listModuleFiles(srcDir);
+    const parsed = files.map((file) => {
+      const text = readFileSync(file, "utf8");
+      return { file, text, refs: moduleRefs(stripComments(text)) };
+    });
+    const byFile = new Map(parsed.map((p) => [p.file, p]));
+    const findings: GuardFinding[] = [];
+
+    // (A) finalize-capable bindings to the bookings module, outside the
+    //     worker home and the test files (the suites' own access is exactly
+    //     what the DB/worker proofs exercise).
+    for (const { file, refs } of parsed) {
+      if (isTestFile(file) || WORKER_FINALIZE_HOME.test(file)) continue;
+      for (const ref of refs) {
+        const r = resolveSpecifier(ref.spec, file, srcDir);
+        if (r.kind === "file" && r.path === bookings.path && ref.finalize) {
+          findings.push({
+            file,
+            rule: "A",
+            detail: `finalize-capable binding of the bookings module via ${JSON.stringify(ref.spec)}`,
+          });
+        }
+      }
+    }
+
+    // (B) web surfaces: the app tree + `"use server"` anywhere, any ext.
+    const surfaces = parsed.filter(
+      ({ file, text }) =>
+        !isTestFile(file) &&
+        (/(^|\/)src\/app\//.test(file) ||
+          /["']use server["']/.test(text)),
+    );
+    for (const { file, text } of surfaces) {
+      if (/finalizeBooking/.test(text)) {
+        findings.push({
+          file,
+          rule: "B",
+          detail: "web surface references finalizeBooking",
+        });
+      }
+      if (/@temporalio\//.test(text)) {
+        findings.push({
+          file,
+          rule: "B",
+          detail: "web surface references the Temporal SDK",
+        });
+      }
+
+      // (C) transitive closure of each surface — seeded from the surface's
+      //     own refs so the violation names the DIRECT importer (clearer
+      //     than one file at the end of the chain).
+      const seen = new Set<string>([file]);
+      const queue = [file];
+      while (queue.length > 0) {
+        const node = byFile.get(queue.shift()!);
+        if (!node) continue;
+        for (const ref of node.refs) {
+          const r = resolveSpecifier(ref.spec, node.file, srcDir);
+          if (r.kind === "unresolved") {
+            findings.push({
+              file: node.file,
+              rule: "C",
+              detail: `unresolvable specifier ${JSON.stringify(ref.spec)} (fail closed)`,
+            });
+            continue;
+          }
+          if (r.kind !== "file") continue; // external package: stop the walk
+          if (WORKER_FILE.test(r.path) || isTestFile(r.path)) {
+            findings.push({
+              file: node.file,
+              rule: "C",
+              detail: `web-surface closure reaches ${r.path}`,
+            });
+          }
+          if (!seen.has(r.path)) {
+            seen.add(r.path);
+            queue.push(r.path);
+          }
+        }
+      }
+    }
+    return findings;
+  };
+
+  it("the repo tree is clean under every guard rule", () => {
+    expect(guardFindings("src")).toEqual([]);
   });
 
-  it("nothing under src/app references finalizeBooking or the Temporal SDK at all", () => {
-    const appFiles = listTsFiles("src/app");
-    expect(appFiles.length).toBeGreaterThan(0); // the scan sees the app tree
-    for (const file of appFiles) {
-      const text = readFileSync(file, "utf8");
-      expect(
-        [file, /finalizeBooking/.test(text)],
-        `${file} must not reference finalizeBooking`,
-      ).toEqual([file, false]);
-      expect(
-        [file, /@temporalio\//.test(text)],
-        `${file} must not import the Temporal SDK`,
-      ).toEqual([file, false]);
+  it("the scan actually sees the app tree (non-vacuum)", () => {
+    expect(listModuleFiles("src/app").length).toBeGreaterThan(0);
+  });
+
+  it("the shipped scan FAILS every bypass shape the M3c guard missed", () => {
+    // A mini tree OUTSIDE the repo (env-approved scratch), addressed with
+    // the same relative specifiers production files use — the scan runs on
+    // it through the identical code path, so this proves the guard, not a
+    // parallel re-implementation of it. Each file is `"use server"` (the
+    // M4 server-action surface) and reproduces one bypass class the old
+    // tripwire let through.
+    const fixtureFiles: Record<string, string> = {
+      "src/db/bookings.ts": `export async function bookWeek(_input: unknown): Promise<string> {
+  return "confirmed";
+}
+export async function finalizeBooking(_input: unknown): Promise<string> {
+  return "confirmed";
+}
+`,
+      "src/app/reexport-route.ts": `"use server";
+export { finalizeBooking } from "../db/bookings";
+export async function POST(): Promise<string> {
+  return finalizeBooking({});
+}
+`,
+      "src/app/reexport-alias-route.ts": `"use server";
+export { finalizeBooking as commitBooking } from "../db/bookings";
+export async function POST(): Promise<string> {
+  return commitBooking({});
+}
+`,
+      "src/app/namespace-route.ts": `"use server";
+import * as svc from "../db/bookings";
+export async function POST(): Promise<string> {
+  return svc.finalizeBooking({});
+}
+`,
+      "src/app/dynamic-route.ts": `"use server";
+export async function POST(): Promise<string> {
+  const bookings = await import("../db/bookings");
+  return bookings.finalizeBooking({});
+}
+`,
+      // The two classes invisible to the old scan by LOCATION/extension
+      // alone: a `"use server"` module outside src/app, and a .js module.
+      "src/lib/action.js": `"use server";
+export async function act() {
+  const { finalizeBooking } = await import("../db/bookings");
+  return finalizeBooking({});
+}
+`,
+      // Compliant by the M3c client contract: a `"use server"` action may
+      // import bookWeek (the sanctioned direct-commit entry) — the guard
+      // must NOT flag it, or the guard proves nothing.
+      "src/lib/compliant-action.ts": `"use server";
+import { bookWeek } from "../db/bookings";
+export async function act(input: unknown): Promise<string> {
+  return bookWeek(input);
+}
+`,
+      // Transitively worker-bound: a route that reaches the commit through
+      // a helper that itself imports the worker graph (invisible to a
+      // token-only scan of the route).
+      "src/app/indirect-route.ts": `"use server";
+import { finalizeViaWorker } from "../helper/facade";
+export async function POST(): Promise<string> {
+  return finalizeViaWorker({});
+}
+`,
+      "src/helper/facade.ts": `import { finalizeBookingActivity } from "../activities/booking";
+export async function finalizeViaWorker(input: unknown): Promise<unknown> {
+  return finalizeBookingActivity(input as never);
+}
+`,
+      "src/activities/booking.ts": `export async function finalizeBookingActivity(
+  _input: unknown,
+): Promise<unknown> {
+  return { status: "confirmed" };
+}
+`,
+    };
+
+    rmSync(FIXTURES_ROOT, { recursive: true, force: true });
+    try {
+      for (const [rel, content] of Object.entries(fixtureFiles)) {
+        const path = join(FIXTURES_ROOT, rel);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, content);
+      }
+
+      const findings = guardFindings(join(FIXTURES_ROOT, "src"));
+      const flagged = new Set(findings.map((f) => f.file.replace(`${FIXTURES_ROOT}/`, "")));
+
+      // Every bypass shape is caught (rule A/B fire; rule C on the
+      // indirect one at the facade — the file that itself imports the
+      // worker graph, which a token-only scan never even opened), under
+      // the SHIPPED scan.
+      for (const bypass of [
+        "src/app/reexport-route.ts",
+        "src/app/reexport-alias-route.ts",
+        "src/app/namespace-route.ts",
+        "src/app/dynamic-route.ts",
+        "src/lib/action.js",
+        "src/helper/facade.ts",
+      ]) {
+        expect([...flagged], `bypass shape not caught: ${bypass}`).toContain(
+          bypass,
+        );
+      }
+
+      // The compliant bookWeek action and the (mini) worker file itself
+      // are NOT flagged — the guard discriminates, it does not blanket-ban.
+      expect(flagged.has("src/lib/compliant-action.ts")).toBe(false);
+      expect(flagged.has("src/activities/booking.ts")).toBe(false);
+    } finally {
+      rmSync(FIXTURES_ROOT, { recursive: true, force: true });
     }
   });
 });

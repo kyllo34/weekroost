@@ -162,13 +162,16 @@ export async function BookingWorkflow(
 
     if (next === null) {
       // Seeded past every deadline: the machine's `expire` event judges the
-      // window (notice → confirmed, approval → expired). A no-op here would
-      // mean the machine promised no timer yet still reports non-terminal —
-      // its contract forbids that, so fail loudly rather than spin.
+      // window (notice → confirmed, approval → expired). The guard asserts the
+      // FULL terminal contract (M3c review carry-forward, loop-guard minor):
+      // a `null` timer in a non-terminal state must land the machine in a
+      // TERMINAL state — neither a no-op spin nor a non-terminal "advance"
+      // is reachable, and the suite proves the guard fires (fixture: a state
+      // whose expire is a no-op throws here, it does not spin).
       const after = apply(state, "expire", now);
-      if (after === state) {
+      if (after === state || !isTerminal(after)) {
         throw new Error(
-          `booking machine: nextTimer gave null but expire is a no-op in status ${state.status}`,
+          `booking machine: nextTimer gave null but expire did not reach a terminal state (status ${state.status})`,
         );
       }
       state = after;
