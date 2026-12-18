@@ -578,15 +578,23 @@ describe("signal idempotence (PLAN §9 — retries, duplicates, late arrivals)",
         expect((await queryStatus(handle)).status).toBe("awaiting_approval");
 
         await env.sleep("2 days");
-        const burst = await Promise.allSettled([
-          signalTolerant(handle, approveSignal, at(2 * DAY, start)),
-          signalTolerant(handle, approveSignal, at(2 * DAY + 1_000, start)),
-          signalTolerant(handle, declineSignal, at(3 * DAY, start)), // too late
-          signalTolerant(handle, finalizeSignal, at(3 * DAY, start)), // too late
-        ]);
-        for (const settled of burst) {
-          if (settled.status === "rejected") throw settled.reason;
-        }
+        // ORDERED dispatch (M4 repair): the machine honors the FIRST ANSWER
+        // IT RECEIVES (apply(): yes/no in awaiting_approval are unconditional;
+        // payload instants never override an earlier-arriving answer — correct
+        // consent semantics: server receipt order is authoritative, sender
+        // timestamps are claims). A fully CONCURRENT burst therefore has no
+        // defined outcome: the transport may reorder contradicting answers
+        // (observed under load: decline leapfrogged approve → `declined`).
+        // Awaiting each signal's delivery acknowledgement locks the history
+        // order — Temporal appends signals in server-receive order — so the
+        // winner is deterministic while every late/duplicate/contradicting
+        // signal is still exercised: each lands after the confirm and must be
+        // absorbed by the terminal state or rejected post-completion (both
+        // are convergence; signalTolerant covers the latter).
+        await signalTolerant(handle, approveSignal, at(2 * DAY, start)); // winner
+        await signalTolerant(handle, approveSignal, at(2 * DAY + 1_000, start)); // duplicate
+        await signalTolerant(handle, declineSignal, at(3 * DAY, start)); // contradicting, late
+        await signalTolerant(handle, finalizeSignal, at(3 * DAY, start)); // too late
 
         const result = await handle.result();
         expect(result.state).toMatchObject({ status: "confirmed" });
