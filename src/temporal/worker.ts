@@ -1,6 +1,7 @@
 import { NativeConnection, Worker } from "@temporalio/worker";
 
-import { activities } from "../activities/booking";
+import { activities as bookingActivities } from "../activities/booking";
+import { activities as notifyActivities } from "../activities/notify";
 import { loadTemporalConfig } from "./config";
 
 /**
@@ -10,11 +11,11 @@ import { loadTemporalConfig } from "./config";
  *   npm run temporal:worker          # tsx, reads the repo's .env lazily
  *
  * It bundles `src/workflows/booking.ts` (webpack via the SDK's
- * `bundleWorkflowCode` — no extra tooling) and registers the booking
- * activities on the configured task queue. The worker is the sole runtime
- * holder of the DB commit path: `finalizeBooking` is reachable only through
- * the activity this worker registers (review I-2 — the binding conditions
- * live in `src/activities/booking.ts`).
+ * `bundleWorkflowCode` — no extra tooling) and registers the booking +
+ * notification activities on the configured task queue. The worker is the
+ * sole runtime holder of the DB commit path: `finalizeBooking` is reachable
+ * only through the activity this worker registers (review I-2 — the binding
+ * conditions live in `src/activities/booking.ts`).
  */
 
 const WORKFLOWS_PATH = new URL("../workflows/booking.ts", import.meta.url)
@@ -31,7 +32,7 @@ async function main(): Promise<void> {
     connection,
     namespace: config.namespace,
     workflowsPath: WORKFLOWS_PATH,
-    activities,
+    activities: { ...bookingActivities, ...notifyActivities },
     taskQueue: config.taskQueue,
   });
 

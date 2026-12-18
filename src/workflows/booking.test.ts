@@ -29,6 +29,11 @@ import {
 
 import { activities as realActivities } from "../activities/booking";
 import {
+  activities as realNotifyActivities,
+  type NotifyActivities,
+  type NotifyActivityInput,
+} from "../activities/notify";
+import {
   approveSignal,
   BookingWorkflow,
   bookingStatusQuery,
@@ -37,11 +42,14 @@ import {
   vetoSignal,
   type BookingSignal,
 } from "./booking";
-import type {
-  BookingActivities,
-  BookingActivityInput,
-  ReminderMarkerInput,
-} from "../activities/booking";
+import type { BookingActivities, BookingActivityInput } from "../activities/booking";
+
+/** M4 swap: the real-pipeline worker registers the REAL notify activity too.
+ *  These flows never cross a reminder timer, so it stays dormant — but a
+ *  timing shift would then exercise the real inbox writes against the scratch
+ *  DB (the suite redirects the default scope env there) instead of failing on
+ *  an unregistered activity. */
+const realPipelineActivities = { ...realActivities, ...realNotifyActivities };
 
 /** Workflow function type for handle typing (the value import is sandbox-safe:
  *  the workflow module's top level only builds signal defs + the activity
@@ -115,10 +123,24 @@ const at = (offsetMs: number, start = START): { actorUserId: string; at: string 
 
 interface SpyLog {
   finalize: BookingActivityInput[];
-  reminders: ReminderMarkerInput[];
+  /** M4 swap: reminder-kind `notify` calls (the old reminderMarker seam). */
+  reminders: NotifyActivityInput[];
 }
 
-function makeSpies(): { activities: BookingActivities; log: SpyLog } {
+const spySummary = () => ({
+  created: 1,
+  skipped: 0,
+  delivered: 1,
+  failed: 0,
+  unavailable: 0,
+  retired: 0,
+  errors: [] as string[],
+});
+
+function makeSpies(): {
+  activities: BookingActivities & NotifyActivities;
+  log: SpyLog;
+} {
   const log: SpyLog = { finalize: [], reminders: [] };
   return {
     log,
@@ -127,9 +149,18 @@ function makeSpies(): { activities: BookingActivities; log: SpyLog } {
         log.finalize.push(input);
         return { status: "confirmed" };
       },
-      reminderMarker: async (input) => {
-        log.reminders.push(input);
-        return { kind: "booking_reminder", delivered: false, ...input };
+      // The workflow's reminder seam is now the `notify` activity; the spy
+      // logs reminder-kind calls exactly where reminderMarker used to be
+      // logged, so every existing count assertion keeps its meaning.
+      notify: async (input) => {
+        if (input.kind === "reminder") log.reminders.push(input);
+        return { kind: input.kind, delivered: true, summary: spySummary() };
+      },
+      // Superseded by `notify` (M4 swap) but kept so the map still fully
+      // implements BookingActivities; ANY call here means a regression to
+      // the old seam — fail loudly rather than pass silently.
+      reminderMarker: async () => {
+        throw new Error("reminderMarker was superseded by notify (M4)");
       },
     },
   };
@@ -152,7 +183,7 @@ beforeAll(async () => {
  * one env per workflow test (vitest runs this file serially).
  */
 async function withEnv<T>(
-  activities: BookingActivities,
+  activities: BookingActivities & NotifyActivities,
   fn: (env: TestWorkflowEnvironment) => Promise<T>,
   workerOptions: Partial<WorkerOptions> = {},
 ): Promise<T> {
@@ -1102,7 +1133,7 @@ describe("real pipeline against scratch Postgres (bookings.test.ts pattern)", ()
       expect(state).toMatchObject({ status: "awaiting_approval" });
       expect(await ownerOf(W_ALLOCATED)).toBeNull(); // pending: zero DB state
 
-      const pending = await withEnv(realActivities, async (env) => {
+      const pending = await withEnv(realPipelineActivities, async (env) => {
         const handle = await env.client.workflow.start("BookingWorkflow", {
           workflowId: `booking-${randomUUID()}`,
           taskQueue: TASK_QUEUE,
@@ -1125,7 +1156,7 @@ describe("real pipeline against scratch Postgres (bookings.test.ts pattern)", ()
 
       // Same pending booking, seeded at the env's virtual now, answered with
       // an approve → confirmed → the REAL authorize+finalizeBooking commit.
-      const confirmed = await withEnv(realActivities, async (env) => {
+      const confirmed = await withEnv(realPipelineActivities, async (env) => {
         const start = await anchoredStart(env);
         const seeded = await bookWeek({
           tenantId: tenantA,
@@ -1175,7 +1206,7 @@ describe("real pipeline against scratch Postgres (bookings.test.ts pattern)", ()
             where cabin_id = ${cabinA} and week_start = ${W_OPEN}`,
       );
 
-      await withEnv(realActivities, async (env) => {
+      await withEnv(realPipelineActivities, async (env) => {
         const start = await anchoredStart(env);
         const handle = await env.client.workflow.start("BookingWorkflow", {
           workflowId: `booking-${randomUUID()}`,

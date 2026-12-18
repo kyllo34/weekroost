@@ -18,6 +18,7 @@ import {
 // erased at compile time, so the DB-importing implementation module never
 // enters this bundle (the sandbox would reject `postgres`/node builtins).
 import type { BookingActivities } from "../activities/booking";
+import type { NotifyActivities } from "../activities/notify";
 
 /**
  * `BookingWorkflow` (M3c) — the durable lifecycle owner for one booking.
@@ -45,8 +46,10 @@ import type { BookingActivities } from "../activities/booking";
  *    runs NO commit — that would double-write the holder. `cancelled` /
  *    `declined` / `expired` / `denied` run no DB activity at all: the pending
  *    state was never in the DB, so there is nothing to undo.
- *  - The reminder deadline fires the `reminderMarker` activity — the explicit
- *    notification seam (delivery is M4; see the activity's header).
+ *  - The reminder deadline fires the `notify` ACTIVITY (M4 swapped the M3c
+ *    marker for real delivery): inbox rows + web push when the flag is on —
+ *    the workflow stays machine-pure; the activity body owns every I/O and
+ *    can never fail this run's consent logic.
  *
  * Authorization boundaries (review I-2): signal AUTHORIZATION is not here —
  * it lives in the activity layer (`src/activities/booking.ts` re-checks the
@@ -110,6 +113,15 @@ const activities = proxyActivities<BookingActivities>({
       "CrossTenantRefError",
     ],
   },
+});
+
+// M4: the notification seam. Best-effort BY CONTRACT — the activity catches
+// everything internally and always returns, so retries exist solely for the
+// catastrophic path and are dedupe-safe (the deliveries' UNIQUE key collides
+// on any re-run).
+const notifyActivities = proxyActivities<NotifyActivities>({
+  startToCloseTimeout: "30 seconds",
+  retry: { maximumAttempts: 3 },
 });
 
 /** One queued signal: which machine event, with whose payload. */
@@ -190,13 +202,18 @@ export async function BookingWorkflow(
       const firedAt = new Date(Date.now()).toISOString();
       if (nextTimer(state, firedAt) !== null) {
         // Intermediate deadline (the approval reminder at start+5 d): the
-        // machine still has the final deadline ahead. Notification delivery
-        // is M4; this durable marker is the seam.
-        await activities.reminderMarker({
+        // machine still has the final deadline ahead. M4 swapped the marker
+        // for the REAL notification activity — inbox rows for the tenant's
+        // members (+ web push when the flag is on), deduped per
+        // (week-ref, event, channel, recipient). The workflow stays
+        // machine-pure: delivery state lives in the deliveries table, and
+        // nothing here can fail on a notification outage.
+        await notifyActivities.notify({
           tenantId: args.week.tenantId,
           cabinId: args.week.cabinId,
           weekStart: args.week.weekStart,
           actorUserId: args.actorUserId,
+          kind: "reminder",
           dueAt: next,
         });
       }
