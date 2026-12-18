@@ -18,28 +18,29 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Shell command hygiene (approval prompts)
 
-This project is worked on from a permission-gated OpenCode instance. Shell
-commands that do not match an allow rule block on a human approval prompt, so
-command shape directly controls how much human time the build costs:
+Four commands require human approval in this project: `git push`,
+`git pull`, `git reset`, `git clean`. Everything else runs without a
+prompt, subject to the hard policy denials below. Command shape matters
+for the four:
 
-- **One command per shell call.** No `;` / `&&` / `||` chains and no `echo`
-  separator lines — every chained segment is evaluated separately, and one
-  unmatched segment prompts the whole call.
-- **No inline redirects or pipes on gated commands** (`2>&1`, `| head`,
-  `> file`): they break allow-rule matching and turn otherwise-allowed
-  commands into prompts. Filter results in your own reading of the output
-  instead.
+- **One gated command per shell call.** Approval rules match command
+  substrings, so chaining (`;` / `&&` / `||`) can hide a gated verb inside
+  an approval labeled with something else — and makes the approval itself
+  unreadable. Keep each of the four alone in its own call.
+- **No inline redirects or pipes on the four gated commands** (`2>&1`,
+  `| head`, `> file`): they break approval-rule matching for the whole
+  call. Filter results in your own reading of the output instead.
 - **Read with the native `read` / `grep` / `glob` tools**, not shell
-  `cat`/`grep`/`find`. Read-only wrapper commands that may exist on the build
-  host are denied in this project — do not use them even if other hints
-  suggest them.
-- **Package-manager and dev-server commands** (`npm`, `npx`, `next`) execute
-  third-party code and are deliberately approval-gated here: keep them to one
-  bare verb per call (no chains), and expect one human prompt each.
+  `cat`/`grep`/`find`. Read-only wrapper commands that may exist on the
+  build host are denied in this project — do not use them even if other
+  hints suggest them.
+- **Package-manager and dev-server commands** (`npm`, `npx`, `next`) run
+  unprompted here; still keep them one verb per call so logs and audit
+  entries stay one-action-per-row.
 - **Public-safe repo discipline:** never read, print, or reference anything
   outside this project directory — no `~/.ssh`, no real `.env` contents, no
-  `keys/` directories, no hostnames, IPs, usernames, or machine paths in any
-  file committed here. This repo is published as-is.
+  `keys/` directories, no hostnames, IPs, usernames, or machine paths in
+  any file committed here. This repo is published as-is.
 
 ## Isolation boundary (enforced by config policy, not advisory)
 
