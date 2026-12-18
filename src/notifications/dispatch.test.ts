@@ -9,9 +9,11 @@ import {
   countUnread,
   getDelivery,
   listInbox,
+  listPushTargets,
   listTenantDeliveries,
   persistDeliveryState,
   recordDelivery,
+  retirePushSubscriptionByEndpoint,
   upsertPushSubscription,
 } from "../db/notifications";
 import { deliveryDedupeKey } from "../domain/notification";
@@ -468,6 +470,60 @@ describe("redeliverDelivery — the DLQ button", () => {
         })
       ).action,
     ).toBe("not-found");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5b: unsubscribe-by-endpoint (the DELETE /api/push/subscribe path)
+// ---------------------------------------------------------------------------
+
+describe("retirePushSubscriptionByEndpoint", () => {
+  it("flips nothing on forged combinations; retires only the owner's row", async () => {
+    const sub = subscriptionFixture();
+    await upsertPushSubscription({
+      tenantId: tenantA,
+      userId: userA2,
+      endpoint: sub.endpoint,
+      p256dh: sub.p256dh,
+      auth: sub.auth,
+      scope: scope!,
+    });
+
+    // FORGED: userA1 IS a member of A but claims A2's endpoint — the WHERE
+    // pins user_id, so zero rows flip and the caller learns nothing.
+    const forged = await retirePushSubscriptionByEndpoint({
+      tenantId: tenantA,
+      userId: userA1,
+      endpoint: sub.endpoint,
+      scope: scope!,
+    });
+    expect(forged).toBe(false);
+
+    // NON-MEMBER: B's admin is not a member of A → typed fail-closed error.
+    await expect(
+      retirePushSubscriptionByEndpoint({
+        tenantId: tenantA,
+        userId: userB1,
+        endpoint: sub.endpoint,
+        scope: scope!,
+      }),
+    ).rejects.toBeInstanceOf(DeliveryRecipientError);
+
+    // LEGIT: the owner retires their own endpoint → valid=false, gone from
+    // the target list (append-only: the row survives, history intact).
+    const legit = await retirePushSubscriptionByEndpoint({
+      tenantId: tenantA,
+      userId: userA2,
+      endpoint: sub.endpoint,
+      scope: scope!,
+    });
+    expect(legit).toBe(true);
+    const targets = await listPushTargets({
+      tenantId: tenantA,
+      userId: userA2,
+      scope: scope!,
+    });
+    expect(targets.find((t) => t.endpoint === sub.endpoint)).toBeUndefined();
   });
 });
 

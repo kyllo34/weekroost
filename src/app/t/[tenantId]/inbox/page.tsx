@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 
 import { AuthzError, authorizeTenant } from "@/lib/authz";
 import { countUnread, listInbox, type DeliveryRecord } from "@/db/notifications";
+import { PushSubscribe } from "@/components/push-subscribe";
 import {
   InboxList,
   formatInstant,
@@ -30,6 +31,9 @@ import {
 export const metadata: Metadata = {
   title: "Inbox — Weekroost",
   description: "Booking notifications for your family.",
+  // PWA manifest (M4 Phase 2): page-level wiring keeps the change inside this
+  // milestone's owned routes; the root layout stays untouched.
+  manifest: "/manifest.webmanifest",
 };
 
 function toRowView(record: DeliveryRecord): InboxRowView {
@@ -70,13 +74,18 @@ async function InboxStream({ params }: { params: Promise<{ tenantId: string }> }
   ]);
 
   return (
-    <InboxList
-      rows={records.map(toRowView)}
-      unreadCount={unreadCount}
-      tenantId={tenantId}
-      markReadAction={markNotificationRead}
-      markAllAction={markAllNotificationsRead}
-    />
+    <>
+      <InboxList
+        rows={records.map(toRowView)}
+        unreadCount={unreadCount}
+        tenantId={tenantId}
+        markReadAction={markNotificationRead}
+        markAllAction={markAllNotificationsRead}
+      />
+      {/* Device push control — renders its own disabled state when the flag
+          is off; no service worker registration happens without config. */}
+      <PushSubscribe tenantId={tenantId} />
+    </>
   );
 }
 

@@ -547,6 +547,52 @@ export async function setSubscriptionValid(
   return rows.length > 0;
 }
 
+export interface RetireSubscriptionEndpointInput extends ScopeInput {
+  tenantId: string;
+  userId: string;
+  /** The endpoint URL the viewer unsubscribed from (browser-reported). */
+  endpoint: string;
+}
+
+/** Unsubscribe-by-endpoint: flips every row matching (tenant, user, endpoint)
+ *  to valid=false. Membership + recipient pinning run INSIDE the tenant scope
+ *  (fail closed, same rule as deliveries): a forged tenantId/userId/endpoint
+ *  combination updates ZERO rows and reports false — it can neither retire
+ *  another user's subscription nor prove which endpoints exist. Retirement
+ *  instead of deletion keeps the append-only audit trail intact. */
+export async function retirePushSubscriptionByEndpoint(
+  input: RetireSubscriptionEndpointInput,
+): Promise<boolean> {
+  const scope = input.scope ?? { withTenant };
+  return scope.withTenant(input.tenantId, async (tx) => {
+    const db = drizzleScoped(tx);
+    const member = await db
+      .select({ one: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.tenantId, input.tenantId),
+          eq(memberships.userId, input.userId),
+        ),
+      )
+      .limit(1);
+    if (member.length === 0) throw new DeliveryRecipientError(input.userId);
+
+    const updated = await db
+      .update(pushSubscriptions)
+      .set({ valid: false })
+      .where(
+        and(
+          eq(pushSubscriptions.tenantId, input.tenantId),
+          eq(pushSubscriptions.userId, input.userId),
+          eq(pushSubscriptions.endpoint, input.endpoint),
+        ),
+      )
+      .returning({ id: pushSubscriptions.id });
+    return updated.length > 0;
+  });
+}
+
 export interface ListSubscriptionsForUserInput extends ScopeInput {
   tenantId: string;
   userId: string;
