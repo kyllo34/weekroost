@@ -202,6 +202,31 @@ export async function recordDelivery(
   });
 }
 
+export interface ListTenantMemberUserIdsInput extends ScopeInput {
+  tenantId: string;
+}
+
+/** Every member of the tenant — the DEFAULT notify audience (M4 Phase 1):
+ *  until the user→household link exists, no surface can resolve WHO may
+ *  answer an approval request more narrowly than "the tenant" (the M2c
+ *  follow-up #4 rule cut both ways), so reminders fan out to all members and
+ *  the answer-time policy re-evaluation decides who may act. Ordered for
+ *  deterministic dispatch; RLS + the explicit tenant filter confine it by
+ *  construction. */
+export async function listTenantMemberUserIds(
+  input: ListTenantMemberUserIdsInput,
+): Promise<string[]> {
+  const scope = input.scope ?? { withTenant };
+  const rows = await scope.withTenant(input.tenantId, (tx) =>
+    drizzleScoped(tx)
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(eq(memberships.tenantId, input.tenantId))
+      .orderBy(memberships.userId),
+  );
+  return rows.map((r) => r.userId);
+}
+
 export interface ListInboxInput extends ScopeInput {
   tenantId: string;
   userId: string;

@@ -267,8 +267,9 @@ export async function sendWebPush(
 /**
  * VAPID keys from the env contract — LAZY (the repo's rule: nothing reads
  * env at module scope; `next build` passes with zero push env). Returns
- * null when push is not configured, which is the dispatch layer's signal
- * that web_push deliveries stay `pending` (flag-off behavior).
+ * null when push is not configured; the dispatch layer treats that as
+ * "push unavailable" and creates NO web_push delivery rows (the in_app row
+ * carries the notification), so a flag-off deployment leaves zero DLQ noise.
  */
 export function loadVapidKeys(
   env: Record<string, string | undefined> = process.env,
