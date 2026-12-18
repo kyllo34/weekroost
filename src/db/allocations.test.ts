@@ -530,12 +530,32 @@ describe("allocateWeeks — savepoint race branch (M2c follow-up)", () => {
     const holdGate = new Promise<void>((resolve) => {
       releaseHold = resolve;
     });
-    const holding = scope!.withTenant(tenantA, async (tx) => {
-      await tx`
-        insert into week_reservations (tenant_id, cabin_id, week_start, consent_mode)
-        values (${tenantA}, ${cabinA}, ${WRACE}, 'auto')`;
-      await holdGate; // keep the transaction — and its row lock — open
+    // ORDERING GATE (M4 repair): the competitor's INSERT must have REACHED
+    // Postgres — and therefore hold the unique-index lock — before the
+    // allocation starts. Without this the two transactions may interleave in
+    // EITHER order under load: if the allocation commits first, the competitor
+    // hits 23505 on its own insert and the "pre-check sees nothing" premise
+    // silently breaks (this is what made the test time out under full-suite
+    // parallelism). The gate also settles on failure so step (2) never hangs.
+    let insertReachedDb!: () => void;
+    const insertSettled = new Promise<void>((resolve) => {
+      insertReachedDb = resolve;
     });
+    const holding = scope!.withTenant(tenantA, async (tx) => {
+      try {
+        await tx`
+          insert into week_reservations (tenant_id, cabin_id, week_start, consent_mode)
+          values (${tenantA}, ${cabinA}, ${WRACE}, 'auto')`;
+        insertReachedDb(); // the row + its lock are held from here
+        await holdGate; // keep the transaction — and its row lock — open
+      } finally {
+        insertReachedDb(); // resolve even on failure: never strand step (2)
+      }
+    }).then(
+      () => ({ ok: true as const }),
+      (err: unknown) => ({ ok: false as const, err }),
+    ); // settle handler: a competitor failure surfaces in the assertion below, never as an unhandled rejection
+    await insertSettled;
 
     // (2) Start the allocation. The pre-check sees nothing; the insert blocks
     //     on the held row. Attach the settle handlers immediately so the
@@ -572,7 +592,11 @@ describe("allocateWeeks — savepoint race branch (M2c follow-up)", () => {
       // (4) Commit the competitor: the blocked INSERT now observes the committed
       //     row → unique violation inside the savepoint → the re-clash payload.
       releaseHold();
-      await holding;
+      const held = await holding;
+      expect(
+        held.ok,
+        "the competitor's own insert+commit must succeed",
+      ).toBe(true);
     } finally {
       await sentinel.end();
     }
@@ -591,5 +615,8 @@ describe("allocateWeeks — savepoint race branch (M2c follow-up)", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].household_id).toBeNull();
-  });
+    // Explicit budget: two transaction starts + the bounded lock-wait poll +
+    // the commit interleave must fit under full-suite parallel load (the
+    // 5s default was calibrated for an idle machine — M4 finding).
+  }, 20_000);
 });
