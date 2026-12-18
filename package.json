@@ -34,7 +34,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
-    "@tailwindcss/turbopack": "4.3.3",
+    "@tailwindcss/turbopack": "4.3.5",
     "@temporalio/testing": "1.28.0",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
