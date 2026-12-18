@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weekroost — logo concepts</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem 1rem 4rem;
+         background: #faf8f2; color: #1d2820; max-width: 1000px; margin-inline: auto; }
+  h1 { font-size: 1.6rem; } h1 span { color: #2e7d4f; }
+  p.meta { color: #5c6b5e; font-size: .9rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; }
+  figure { margin: 0; background: #fff; border: 1px solid #e4e0d5; border-radius: 12px;
+           overflow: hidden; box-shadow: 0 1px 4px rgb(0 0 0 / .06); }
+  figure img { width: 100%; display: block; aspect-ratio: 1; object-fit: cover; }
+  figcaption { padding: .8rem 1rem; }
+  figcaption b { display: block; }
+  figcaption small { color: #5c6b5e; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #14181a; color: #e8e6df; }
+    figure { background: #1e2426; border-color: #2c3336; }
+  }
+</style>
+</head>
+<body>
+<h1><span>Weekroost</span> — logo concepts</h1>
+<p class="meta">Four candidates generated locally (Qwen-Image-Edit-2509 on a homelab
+GPU, one prompt each, no stock assets). Pick-by-eye round; the chosen mark gets
+vectorized before product use.</p>
+<div class="grid">
+  <figure>
+    <img src="logo-1-wordmark.png" alt="Wordmark: robin perched on a log cabin roof">
+    <figcaption><b>1 · Wordmark</b><small>Robin on the cabin roof; warm honey + green.
+    Friendliest option — best as the site header.</small></figcaption>
+  </figure>
+  <figure>
+    <img src="logo-2-weekstrip.png" alt="Birdhouse whose roof is a seven-dot week strip">
+    <figcaption><b>2 · Week strip</b><small>The week forms the roofline — the most
+    original concept (needs a clean v2: drop the ®, fix dot count).</small></figcaption>
+  </figure>
+  <figure>
+    <img src="logo-3-monogram.png" alt="W monogram built from two roof peaks inside an egg">
+    <figcaption><b>3 · Monogram</b><small>W of two roof peaks in an egg. Strongest
+    silhouette at app-icon sizes.</small></figcaption>
+  </figure>
+  <figure>
+    <img src="logo-4-badge.png" alt="Oval badge with pine, cabin, and bird in flight">
+    <figcaption><b>4 · Badge</b><small>Rustic oval stamp — marketing &amp; merch,
+    weakest at tiny sizes.</small></figcaption>
+  </figure>
+</div>
+</body>
+</html>
