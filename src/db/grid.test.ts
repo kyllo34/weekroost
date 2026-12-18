@@ -11,7 +11,11 @@ import {
   materializeSeason,
   EmptySeasonError,
 } from "./grid";
-import { allocateWeeks, InvalidWeekError } from "./allocations";
+import {
+  allocateWeeks,
+  CrossTenantRefError,
+  InvalidWeekError,
+} from "./allocations";
 import { dropScratch, recreateScratch, type Scratch } from "./testenv";
 
 /**
@@ -228,6 +232,22 @@ describe("materializeSeason", () => {
     ).rejects.toBeInstanceOf(EmptySeasonError);
   });
 
+  it("maps an FK violation to the typed CrossTenantRefError", async () => {
+    // A well-formed but nonexistent cabin inside the actor's own tenant: the
+    // request passes RLS (the tenant scope is legitimate) and fails only at
+    // the composite (tenant_id, cabin_id) FK. M2c follow-up #2 requires the
+    // same typed error allocations.ts raises for its FK constraints — never
+    // the raw driver error — for every FK-rejected materialization.
+    await expect(
+      materializeSeason({
+        tenantId: tenantA,
+        cabinId: randomUUID(),
+        seasonYear: SEASON_2027,
+        scope: scope!,
+      }),
+    ).rejects.toBeInstanceOf(CrossTenantRefError);
+  });
+
   it("honours the season boundary (a Dec week whose Thursday is in January)", async () => {
     await materialize(tenantA, cabinA, SEASON_2043);
     const season2043 = await listSeasonWeeks({
@@ -319,7 +339,9 @@ describe("isolation", () => {
 
     // tenantB's scope + tenantA's cabin → the composite (tenant, cabin) FK
     // rejects the insert; RLS WITH CHECK alone would not (it only fixes
-    // tenant_id, not the cabin pointer).
+    // tenant_id, not the cabin pointer). M2c follow-up #2: the FK violation
+    // is mapped to the typed CrossTenantRefError — the same error shape the
+    // allocations service uses — so callers never see the raw driver error.
     await expect(
       materializeSeason({
         tenantId: tenantB,
@@ -327,7 +349,7 @@ describe("isolation", () => {
         seasonYear: 2030,
         scope: scope!,
       }),
-    ).rejects.toThrow(/tenant_cabin_fk|row-level security|week_reservations/);
+    ).rejects.toBeInstanceOf(CrossTenantRefError);
 
     const countAfter = await scope!.withTenant(tenantA, (tx) =>
       tx`select id from week_reservations where cabin_id = ${cabinA}`,

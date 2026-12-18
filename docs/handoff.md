@@ -36,8 +36,33 @@
   action when server actions land; (4) grid badges are display-only — do
   NOT treat them as booking authority until a user→household membership
   link exists (today only a lineage anchor resolves to a household).
+- **M3a done** (test lane + adjudicated M2c minors, split per the §14
+  maze-split rule): Playwright browser lane landed — `@playwright/test` pinned
+  exact (the pin version-locks the browsers; bump the CI image tag in lockstep),
+  `playwright.config.ts` drives `next start` on port 3100 against the dev DB,
+  `e2e/seed.ts` seeds/cleans the fixture tenants (owner-role seeding of the dev
+  DB — unlike the scratch-DB Vitest suites — because the browser talks to the
+  running server), one spec with five cases: per-actor policy-derived badges on
+  the same week (anchor `auto` vs non-anchor `approval` — mutation-proven to
+  fail when rule 5 breaks), anonymous + cross-tenant fail-closed pages with
+  marker-string leak checks, and a dual-member per-URL tenant-scope check.
+  CI gained a focused `e2e` job (official Playwright image + Postgres service
+  bootstrapped from `compose/init/001-roles.sql` via the repo's own driver —
+  no psql in that image). `materializeSeason` now maps FK violations to the
+  same typed `CrossTenantRefError` as allocations (M2c minor #2; both FK tests
+  mutation-proven). M2c follow-ups #1 and #2 are closed; #3 (materialize off
+  GET into an admin action) stays with M3.
+- **Grid badges are display-only until a user→household membership link
+  exists** (M2c follow-up #4, recorded here as standing policy): today only a
+  lineage anchor resolves to a household through `getActorFacts`, so every
+  non-anchor member's own-line weeks derive to `approval`. Do NOT treat a
+  badge as booking authority — M3 booking actions must re-`evaluate` server
+  side, and the badge semantics must not be quoted as user-facing entitlements
+  until a real membership table backs `householdId`.
 - **Next: M3** (booking actions over the grid; see follow-ups above).
-- 217 tests green (`npm run test`), typecheck/lint clean.
+- 260 tests green (`npm run test`), typecheck/lint clean; e2e lane green
+  (`npm run test:e2e`, 5 browser cases) — the 259 in the M2c entry above is
+  that milestone's historical count, superseded by M3a's new FK test.
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
@@ -102,6 +127,19 @@
   tests pass in CI; typecheck is `tsc --noEmit --incremental false` (never
   re-enable incremental for the gate: the tsbuildinfo cache hides errors);
   `secret-scan` job needs `pull-requests: write` for PR annotations.
+- **E2E lane facts (2026-12-17, green):** browsers install user-level
+  (`npm run test:e2e:install` = `--only-shell` headless variant). On this dev
+  host Chromium needs system shared libs the container lacks — resolved
+  HOST-SIDE by a `.deb` extraction into a scratch library dir under the
+  lane's temp root plus `LD_LIBRARY_PATH`/`FONTCONFIG_FILE` at invocation;
+  nothing in the repo encodes host paths. Prereqs: `npm run build` (the lane
+  serves `next start`)
+  and migrations applied to the DEV db (`npm run db:migrate` — the Vitest
+  suites only recreate scratch DBs, so the dev DB can still be unmigrated).
+  better-auth's sign-in rate limiter (windowed, ~3/10 s) bites a lane that
+  signs in once per fixture user — the spec retries sign-in; keep that retry.
+  The e2e CI job reaches the service Postgres as host `appdb` (job container),
+  not `localhost`.
 - Tests are the proof: `npm run typecheck && npm run test` must be green
   before anything is called done; `npm run test` re-applies the *real*
   `compose/init/001-roles.sql` to a scratch DB — keep that single canonical
