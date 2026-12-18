@@ -4,6 +4,33 @@
 > homelab-neutral: no host paths, no infrastructure details. One lesson per
 > bullet, root cause first.
 
+- **2026-12-18 (M5a) — Seeded SQL has two quoting traps that fail loudly but
+  cost a lane cycle each.** (a) Inside a sql tagged template, DOUBLE quotes
+  are identifier references — a `"uuid-literal"` becomes `column ... does not
+  exist`; string values need SINGLE quotes. (b) Bind parameters cannot be
+  concatenated with literal text: `${week}:approval_requested:in_app:${user}`
+  emits `$1:approval_requested:in_app:$2` → syntax error at or near ":".
+  Compose whole strings (production dedupe keys are exactly such composites)
+  in JS and bind them as ONE value. Both fixes are mechanical; both errors
+  name the culprit line immediately — read the driver message before editing.
+
+- **2026-12-18 (M5a) — Panels that compare against "now" need run-day-relative
+  fixtures.** The dashboard's upcoming/past flags use the server's real clock,
+  so fixed-season e2e fixtures silently drift out of meaning as the lane ages
+  (a 2027 season fixture eventually renders every week as "Past"). Compute
+  fixture weeks relative to the RUN DAY (current Tuesday ± offsets, same UTC
+  arithmetic the production code uses) so the assertions stay true whenever
+  the lane runs. Same class applies to any spec asserting window semantics.
+
+- **2026-12-18 (M5a) — When live state lives outside the DB, derive UI panels
+  from durable traces and RECORD the gap instead of inventing state.** Pending
+  bookings are workflow-owned (standing rule), so the approval panel derives
+  from the notification pipeline's rows plus the policy's approver gate, and
+  the un-closeable cases (declined/expired leaving no trace until their
+  producers ship) are written down as recorded limitations — fabricating a
+  resolution signal or widening the query past member authz would have been
+  the quiet wrong move.
+
 - **2026-12-18 (M4) — Concurrent signal bursts have no defined outcome; do not
   assert one.** A test firing contradictory workflow signals fully concurrently
   (`Promise.allSettled` over `handle.signal` RPCs) bets on favorable transport

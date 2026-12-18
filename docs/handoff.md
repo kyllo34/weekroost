@@ -334,6 +334,64 @@
   - **Build gate GREEN** with zero Temporal/push env — and the favicon defect
     recorded in the M3c entry is FIXED (the step-0 snapshot's RGBA re-embed
     validates; `npm run build` passes end to end).
+- **M5a done** (member dashboard — the M5 maze-split half this brief owned;
+  `AnnualDraft` remains a separate controller-designed milestone):
+  - **Phase 0 (the index M4 assigned):** `src/components/tenant-nav.tsx` —
+    member-visible nav (Dashboard / Week grid / Inbox) with the DLQ entry
+    gated on the resolved role, mirroring `authorizeAdmin` at DISPLAY layer
+    only (the route stays the boundary; the M4 spec's member-403 proof stands).
+    Wired into the inbox page AFTER its authorize step (fail-closed visitors
+    see no nav AND no data), replacing its "link-free shell" note. Node-lane
+    unit tests; static-scan suite re-run clean.
+  - **Phase 1 (queries):** `src/db/dashboard.ts` — three plain reads over the
+    EXISTING tables, **no migrations** (the stop condition never triggered).
+    All through `withTenant`+`drizzleScoped` (request role), `scope` seam,
+    injected-clock seam where a comparison touches "now":
+    `listMyWeeks` (the household's `week_reservations` rows — holder state,
+    cabin, consent mode, upcoming flag; household resolution REUSES
+    `getActorFacts`, so the anchor-only lineage limitation surfaces honestly
+    as an empty list for non-anchor members — never widened to tenant weeks);
+    `listApprovalQueue` (derived from the M4 NOTIFICATION seam — pending state
+    lives in `BookingWorkflow` per the standing rule, so the delivery rows are
+    the only DB-durable trace of an open request: recipient-pinned
+    approval/reminder reads → payloadRef resolved to the week under RLS →
+    viewer shown a request only as the OWNING LINEAGE'S ANCHOR (policy rule 5:
+    nobody else answers another line, admins included) → unresolved ⇔ no
+    durable holder yet; malformed/cross-tenant refs drop fail-closed; read
+    receipts do NOT clear a request); `listUpcomingBookings` (tenant-wide
+    CONFIRMED view: holder-set rows, week_start >= current Tuesday,
+    soonest-first, limited — breadth exactly authorizeTenant+RLS).
+  - **Recorded limitations (not patched around):** declined/expired requests
+    leave no DB trace until their terminal-kind producers ship (M4's recorded
+    deferral — they stay listed meanwhile); consent-window deadlines are
+    workflow state and stay out of My weeks (they arrive with the signal
+    routes); the anchor-only household link keeps non-anchor members' My weeks
+    empty until the user→household table lands.
+  - **Phase 2 (UI):** `src/app/t/[tenantId]/page.tsx` — the natural tenant
+    landing (no page existed there; extended, not forked), Cache Components
+    pattern copied from the inbox route: static shell + request-time stream,
+    `authorizeTenant()` fail-closed at both seams, three concurrent reads,
+    **read-only** (every control is a LINK to grid/inbox; no GET mutation;
+    booking mutations stay on the M3c client contract). `src/components/
+    dashboard.tsx` — three panels in the inbox/dlq component language with an
+    HONEST EMPTY STATE each (node-lane tested: mappers, chips, deadline-clause
+    omission, all three empty states, no admin surface on a member page).
+  - **Phase 3 (verification):** `e2e/m5-dashboard.spec.ts` — six cases (household
+    scoping over HTTP incl. cross-line + cross-tenant leak checks; lineage-less
+    member empty states; approval panel for the RIGHT approver only — fan-out
+    recipients who are not approvers see nothing; anonymous fail-closed page;
+    foreign-tenant leak check + upcoming empty state; nav gating). Fixture
+    weeks straddle the RUN DAY (panels compare against the server's real clock).
+    Full browser lane **17/17 green**; Vitest **482 passing (20 files)**;
+    typecheck/lint/build clean with zero Temporal/push env. Two seed bugs
+    root-caused en route (Postgres double-quote identifiers; dedupe keys must
+    be whole bound strings — see lessons.md).
+  - **Next:** the approval ANSWER flow (signal routes per the M3c client
+    contract — `bookWeek`, `startWorkflow(...)` on pending seeds, signals with
+    server-stamped `{actorUserId, at}`, the `bookingStatus` query) consumes
+    `listApprovalQueue`'s week refs; `releaseBooking` stays the governance
+    release. M2c follow-up #3 (materialize off GET into an admin action) stays
+    open.
 
 ### Web push dev setup (VAPID) — optional flag
 
@@ -369,9 +427,9 @@ to one).
   suite if that ever changes. Inbox/DLQ navigation links belong to whichever
   milestone owns the tenant-page index. M2c follow-up #3 (materialize off GET
   into an admin action) stays open.
-- 453 Vitest tests green (17 files) + 11 browser specs; typecheck/lint/build
-  clean. The 259/352/363 figures in earlier entries are those milestones'
-  historical counts.
+- 482 Vitest tests green (20 files) + 17 browser specs; typecheck/lint/build
+  clean (M5a counts; the 259/352/363/453 figures in earlier entries are those
+  milestones' historical counts).
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
