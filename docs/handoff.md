@@ -5,7 +5,7 @@
 > `docs/ARCHITECTURE.md` (security model; the former M1d obligations are now
 > shipped contract there).
 
-## Where we are (2026-12-17)
+## Where we are (2026-12-18)
 
 - **M0–M1d done**: scaffold, dev compose stack, two-role database
   (`weekroost` owner / `weekroost_app` request role), core schema, `withTenant`
@@ -245,23 +245,133 @@
     RGBA PNGs in the ICO (or drop the file) before the next build gate / the
     e2e lane (which needs `next start`). The e2e prereqs (build + dev-DB
     migrations) were therefore NOT re-runnable here; M3c adds no UI surface.
-- **Next: M4** — notifications (inbox + web push + deliveries/DLQ UI): the
-  `reminderMarker` activity is the booking-reminder seam to replace/wrap with
-  real delivery, and the signal client stamps `at` server-side. M3c's client
-  contract for M4 user-facing routes: call `bookWeek` (direct +
-  `startWorkflow("BookingWorkflow", { args: [{ booking: <bookWeek result>,
-  week, actorUserId }] })` when the seed is pending) and SIGNAL the workflow
-  (veto/approve/decline/finalize with `{actorUserId, at}` server-stamped) +
-  the `bookingStatus` query; `releaseBooking` stays the governance release.
-  M4 must NEVER call `finalizeBooking` (or reach a DB commit for pending
-  bookings by any other path) — it is worker-side only, and the static scan
-  in `booking.test.ts` fails the suite if that ever changes. M2c follow-up #3
-  (materialize off GET into an admin action) also stays open with M3/M4.
-- 363 tests green (`npm run test`), typecheck/lint clean; the web `build`
-  gate is green for M3c code but HEAD itself fails on the favicon defect
-  recorded in the M3c entry above. e2e lane not re-run (no UI surface added;
-  its `next build` prereq is currently the favicon breakage).
-  The 259/352 in earlier entries are those milestones' historical counts.
+- **M4 done** (notifications — inbox + web push + deliveries/DLQ; PLAN §8's
+  PWA scope, §9's double-tap rule extended to delivery):
+  - **Delivery domain + schema**: `src/domain/notification.ts` — the delivery
+    machine (`pending → delivered | failed → retrying → dead`; backoff retry
+    policy; `manualRetry` reopens failed/retrying/dead with a FRESH attempt
+    budget — the recorded attempts stand as history; `isTerminal`;
+    `deliveryDedupeKey` = `week:event:channel:recipient`). Migration adds
+    `notification_deliveries` (UNIQUE `(tenant_id, dedupe_key)` — the
+    structural no-double-notify guarantee; CHECK'd kind/channel/state
+    vocabularies; composite FKs per standing decision 3; nullable
+    `actor_user_id` FK with ON DELETE SET NULL) and `push_subscriptions`
+    (unique `(tenant, endpoint)`; retirement flips `valid` — the request role
+    has NO DELETE; append-only audit trail). The RLS appendix was re-applied
+    after regeneration (the drizzle quirks recorded above).
+  - **Service** `src/db/notifications.ts`: dedupe-gated `recordDelivery`;
+    `listInbox`/`countUnread`/`markRead`/`markAllRead` (recipient+channel-
+    pinned WHERE — forged ids flip zero rows); `listTenantDeliveries`/
+    `getDelivery` (the DLQ reads); `upsertPushSubscription`/
+    `setSubscriptionValid`/`retirePushSubscriptionByEndpoint` (membership-
+    checked, recipient-pinned); `persistDeliveryState` (machine-produced
+    states only — the service never computes transitions). All take the
+    `scope` test seam like every sibling service.
+  - **Dispatch** `src/notifications/dispatch.ts`: `dispatchNotification` fans
+    one event out per channel AVAILABILITY — in_app delivers immediately;
+    web_push creates NO row when VAPID is absent or the recipient has no valid
+    endpoint (DLQ-noise avoidance); email is reserved vocabulary (no sender
+    ships in M4 → no row until one does). It NEVER throws: per-channel
+    problems land in the summary AND as delivery-row state, so the notify
+    activity cannot fail the booking workflow. The wire transport is
+    self-contained (aes128gcm + RFC 8291 key derivation — fixed pre-
+    continuation per RFC 8291 §3.4; round-trip + structural proofs stand in
+    for live vectors because this host has no egress to a push service, so
+    **interop against a real push service is a pending human check**).
+  - **Seam swap**: `src/activities/notify.ts` replaces the `reminderMarker`
+    body — the workflow file changed ONLY at its call site (the marker's
+    signature kept, machine-purity intact), and the worker registers
+    `{ ...bookingActivities, ...notifyActivities }` (worker.ts sits outside
+    the strict ownership list — minimal merge, flagged in its commit).
+  - **UI surfaces**: `/t/[tenantId]/inbox` (per-user list + unread badge +
+    mark-read receipts; Cache Components pattern; the actions authorize INSIDE
+    themselves — a server action is a reachable endpoint), `/t/[tenantId]/dlq`
+    (admin-only at BOTH seams via `authorizeAdmin`; lists
+    failed/retrying/dead; the retry button renders exactly where the machine's
+    `manualRetry` would honor it and posts the real action →
+    `redeliverDelivery` reopens IN PLACE — the dedupe key keeps a double tap
+    from minting a second row), `/api/push/subscribe` POST (flag-gated, 503
+    `push-not-configured`) / DELETE (deliberately NOT gated — retiring an
+    endpoint needs no keys and users must always be able to clean up
+    endpoints their browser kept across deploys), `public/sw.js` +
+    `public/manifest.webmanifest` + page-level metadata wiring, and the
+    flag-gated `PushSubscribe` widget (never touches service workers without
+    the public key). Body validation lives in `src/lib/push-subscription.ts`
+    (node-lane tested; the route glue itself stays on the recorded web-surface
+    deviation class).
+  - **Approver identity (M3c carry-forward — DECIDED: durable)**: the actor IS
+    stored on the delivery row (`actor_user_id`; dispatch accepts
+    `actorUserId`, null for system-caused events). Who approved/vetoed now
+    survives beyond Temporal history wherever a notification row records the
+    cause. Recorded here per the brief's Phase-3 requirement.
+  - **Guard stayed INLINE** in `booking.test.ts` (rules A/B/C + the fixture-
+    tree bypass proofs). The predecessor never created `src/lib/guard/` or
+    `docs/m4-phase0.md` — noted here, NOT fabricated. All Phase-0 test gaps
+    landed (notice-seed past-deadline commit path; approval seeded inside
+    `[reminder, deadline)` → no spurious reminder; non-retryable verdict fails
+    without exhausting the budget; forced mid-run replay; loop guard asserts
+    `isTerminal(after)`).
+  - **Confirmation-kind notifications DEFERRED** (ownership stop):
+    `finalizeBookingActivity` / `src/db/bookings.ts` were NOT touched. The
+    `booking_confirmed`/`cancelled`/`declined`/`expired` copy templates exist
+    in `composeNotification`, but their producers arrive with whichever
+    milestone opens those transitions for user reachability. Recorded, not
+    silently skipped.
+  - **Browser spec committed** (`e2e/m4-notifications.spec.ts`, PLAN §14):
+    the proof split is documented in its header — the time-skipped TIMER chain
+    lives in the Temporal suite (spies + real-pipeline pair); the lane proves
+    the HTTP/session/RLS/render half (inbox reminder + read receipt, recipient
+    filtering over HTTP, DLQ forced failure + retry-reopen verified
+    server-side, dedupe structural + behavioral proofs, anonymous/member
+    fail-closed leak checks). Lane ran **11/11 green**. The host-side Chromium
+    library overlay + scratch fontconfig are env-side only — nothing
+    repo-owned encodes them; the rebuild recipe lives in
+    `.opencode/env-notes.md`.
+  - Two test repairs outside the strict ownership list were needed and are
+    flagged in their own commits (allocations savepoint-race determinism;
+    workflow signal-idempotence burst ordering) — both root-caused from the
+    observed failures, proofs preserved.
+  - **Build gate GREEN** with zero Temporal/push env — and the favicon defect
+    recorded in the M3c entry is FIXED (the step-0 snapshot's RGBA re-embed
+    validates; `npm run build` passes end to end).
+
+### Web push dev setup (VAPID) — optional flag
+
+Push runs ONLY with keys configured; everything degrades honestly without them
+(build green, widget shows its disabled note, subscribe endpoints answer 503,
+web_push deliveries simply are not created). Generate a disposable pair — no
+secret is ever committed, `.env` is gitignored host config:
+
+```sh
+node -e 'const c=require("crypto");const{privateKey,publicKey}=c.generateKeyPairSync("ec",{namedCurve:"prime256v1"});console.log("NEXT_PUBLIC_VAPID_PUBLIC_KEY="+publicKey.export({type:"spki",format:"der"}).subarray(-65).toString("base64url"));console.log("VAPID_PRIVATE_KEY="+JSON.stringify(privateKey.export({format:"jwk"})))'
+```
+
+Paste both lines into `.env` (repo root). The formats match the transport
+exactly: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` is the base64url uncompressed P-256
+point (the last 65 bytes of SPKI — the same extraction `src/notifications/
+push.ts` performs internally); `VAPID_PRIVATE_KEY` is a JWK object string
+(`crypto.createPrivateKey` accepts it directly — one line, no newline
+escaping). Rebuild/restart after changing the PUBLIC key (client widgets inline
+it at BUILD time); the private key is read lazily at send time. Verify: the
+inbox widget offers "Turn on"; registering stores an endpoint row; a fired
+reminder fans out a web_push delivery for subscribed members. Interop against
+a REAL push service remains a pending human check (this dev host has no egress
+to one).
+
+- **Next: M5** — member dashboard (my weeks / awaiting my approval / upcoming)
+  + `AnnualDraft` workflow. Reuse notes: the notification seam is ready for
+  every terminal kind (templates composed; producers land where those states
+  become user-reachable); M3c's client contract stands for the signal routes
+  (call `bookWeek`, `startWorkflow(...)` on a pending seed, SIGNAL with
+  `{actorUserId, at}` server-stamped + the `bookingStatus` query;
+  `releaseBooking` stays the governance release). User-facing routes must NEVER
+  reach `finalizeBooking` — the static scan in `booking.test.ts` fails the
+  suite if that ever changes. Inbox/DLQ navigation links belong to whichever
+  milestone owns the tenant-page index. M2c follow-up #3 (materialize off GET
+  into an admin action) stays open.
+- 453 Vitest tests green (17 files) + 11 browser specs; typecheck/lint/build
+  clean. The 259/352/363 figures in earlier entries are those milestones'
+  historical counts.
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
