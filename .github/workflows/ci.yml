@@ -29,7 +29,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -77,7 +77,7 @@ jobs:
       # fixture value playwright.config.ts defaults to. Never a real secret.
       BETTER_AUTH_SECRET: e2e-lane-secret-0123456789abcdef0123456789abcdef
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -125,7 +125,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # gitleaks needs full history to scan commits, not just the tip
           fetch-depth: 0
