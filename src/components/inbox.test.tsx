@@ -67,6 +67,7 @@ describe("InboxItem", () => {
       <InboxItem row={row()} tenantId="tenant-a" markReadAction={noopAction} />,
     );
     expect(html).toContain('data-testid="inbox-item"');
+    expect(html).toContain('data-delivery-id="del-1"');
     expect(html).toContain('data-kind="reminder"');
     expect(html).toContain('data-unread="true"');
     expect(html).toContain("Reminder"); // kind chip label

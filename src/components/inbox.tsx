@@ -61,6 +61,7 @@ export function InboxItem({ row, markReadAction, tenantId }: InboxItemProps) {
     <li
       className="rounded-lg border border-black/10 p-3 dark:border-white/15"
       data-testid="inbox-item"
+      data-delivery-id={row.id}
       data-kind={row.kind}
       data-unread={row.unread ? "true" : "false"}
     >
