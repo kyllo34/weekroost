@@ -351,6 +351,37 @@
 > results, deviations, Lessons candidate) and leave the tree clean; do not
 > commit or push.
 
+## M3c review (controller + q4 independent lane, 2026-12-18) — APPROVE
+
+Independent q4 review (`nas/qwen4-35b-a3b`) verified all three binding
+conditions (a/b/c), the timer-source rule, retry convergence, the expire/null
+loop, boundary classification (strict `<` parity between `apply`/`nextTimer`),
+and that `bookings.ts` carries no diff. No blocking findings. Carried forward
+into M4 (binding where marked):
+
+- **[BINDING before any signal route is wired] harden the static scan** —
+  today's guard is a token tripwire: namespace imports
+  (`import * as svc from "../db/bookings"`), `import(...)`, or re-export
+  wrappers outside `src/app` bypass it; `listTsFiles` misses `.js/.mjs`;
+  `"use server"` modules may live outside `src/app`. Extend to specifier-based
+  detection of `*/bookings` targets outside worker+tests, or add a minimal
+  import-graph reachability check from app entries (incl. `"use server"`
+  modules anywhere in `src`).
+- **Workflow-start atomicity:** `bookWeek` → `startWorkflow` is not atomic; a
+  crash between them loses only pending intent (nothing written). M4 must
+  treat workflow-start failure as booking failure, never success.
+- **Approver identity:** signal actors are discarded except `at`; who
+  approved/vetoed lives only in Temporal history. M4 decides whether the
+  durable record needs the actor.
+- Cheap test gaps to fold in: notice-seed past-deadline commit path;
+  approval seeded inside `[reminder, deadline)` (no spurious reminder);
+  retry-attempt assertion for non-retryable verdicts; one forced-replay
+  (restart-mid-run) test; loop guard should assert `isTerminal(after)` not
+  just identity change.
+- Deferred debt (recorded): `booking-commands.ts` duplicates `loadWeek`/
+  actor-facts (ownership rule); fold with the `sqlError` family when
+  `bookings.ts` next opens.
+
 ## Self-observation (where a "Lessons candidate" goes)
 
 Two sinks, checked at the END of every milestone round:
