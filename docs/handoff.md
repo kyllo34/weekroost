@@ -59,10 +59,106 @@
   badge as booking authority — M3 booking actions must re-`evaluate` server
   side, and the badge semantics must not be quoted as user-facing entitlements
   until a real membership table backs `householdId`.
-- **Next: M3** (booking actions over the grid; see follow-ups above).
-- 260 tests green (`npm run test`), typecheck/lint clean; e2e lane green
-  (`npm run test:e2e`, 5 browser cases) — the 259 in the M2c entry above is
-  that milestone's historical count, superseded by M3a's new FK test.
+- **M3b done** (booking LIFECYCLE — the §14 maze-split half that is NOT
+  Temporal): the booking lifecycle machine `src/domain/booking.ts` (pure, facts
+  in / state out, zero I/O, every clock instant passed in — mirrors
+  `policy.ts`) plus its DB service `src/db/bookings.ts` over the EXISTING
+  `week_reservations` table only — NO new tables, NO migrations, NO Temporal.
+  The Temporal worker/workflows are **M3c**, a separate brief.
+  - **Machine states** (`BookingStatus`): `confirmed | pending_notice |
+    awaiting_approval | cancelled | declined | expired | denied`. A booking is
+    opened from a policy `evaluate()` decision via `startBooking(decision,
+    start)` — `auto→confirmed`, `notice→pending_notice`, `approval→
+    awaiting_approval`, `denied→denied` (terminal) — and advanced by
+    `apply(state, event, now)` over events `{veto, approve, decline, expire,
+    finalize}` with PLAN §3 windows: notice 48 h veto (veto-in-window →
+    cancelled, lapse → auto-confirm), approval 7-day (approve → confirmed,
+    decline → declined, unanswered lapse → expired, reminder at start + 5 d =
+    "T−2 d"). Two documented adjudications over the §5 sketch (sketches may be
+    superseded, cf. the policy-signature decision 2026-12-16): the notice veto
+    is `cancelled` (not §5's `vetoed`), and `finalize` is window-gated — it
+    confirms a `pending_notice` only once the veto window has lapsed and is
+    ALWAYS a no-op on `awaiting_approval` (it can never bypass the human gate).
+    Every event that does not apply is an identity no-op (returns the SAME
+    object) — PLAN §9 signal idempotence, what lets M3c replay/retry safely.
+  - **Service contract** (reuses allocations' typed errors + the SQLSTATE
+    mapping; adds `BookingConflictError`, `BookingDeniedError`):
+    `bookWeek({tenantId, cabinId, weekStart, actorUserId, start?, scope?})`,
+    `finalizeBooking({…, start?, scope?})`, `releaseBooking({…, scope?})`. All
+    three run under `withTenant`+`drizzleScoped`, RE-`evaluate` policy
+    server-side from freshly loaded facts (the M2c-follow-up-#4 rule: a grid
+    badge is never booking authority), and take the `scope` test seam like every
+    sibling service. `bookWeek`: `denied`→`BookingDeniedError(reason)`;
+    `auto`→idempotent conditional owner-set (UPDATE … WHERE owner IS NULL — the
+    §9 first-come guard; zero rows→`BookingConflictError`) returning
+    `confirmed`; **`notice`/`approval`→NO DB write**, returns the started
+    machine state. `finalizeBooking`: idempotent owner-set (already this holder
+    → ok; other holder → conflict; unheld → claim) and re-evaluates — only an
+    outright `denied` re-evaluation blocks it (the human gate has already been
+    cleared in the workflow). `releaseBooking`: clears `owner_user_id` only for
+    the holder (rule 3) or a week the actor GOVERNS — its lineage anchor (rule
+    4a) or a same-line tenant admin (rule 4b); an unrelated member →
+    `BookingDeniedError`. The clear is a conditional UPDATE matching the SNAPSHOT
+    holder (`WHERE owner_user_id = <read owner>`) — the same lost-update guard
+    `claimOwner` uses, so a governance release that races a fresh claim matches
+    zero rows and returns `false` ("released underneath you") instead of clobbering
+    the new holder. Return `false` also for an unheld week (no-op); a non-Tuesday
+    `weekStart` → `InvalidWeekError`; a week invisible under RLS →
+    `BookingConflictError` (fail-closed). **Gotcha (M-3):** an OPEN week (no
+    lineage) is holder-ONLY — governance needs a household, so a non-holder (even
+    an admin) cannot release another member's open week.
+  - **STANDING RULE — pending booking state lives in Temporal (M3c), not the
+    DB.** The `week_reservations` table stores only the durable holder
+    (`owner_user_id`). A `pending_notice`/`awaiting_approval` booking is DURABLE
+    WORKFLOW STATE owned by M3c's `BookingWorkflow` — never a DB column. This is
+    why `bookWeek` writes nothing for a pending decision.
+  - **Exact surface M3c drives** (do not re-implement these): the machine —
+    `startBooking`, `apply`, `nextTimer(state, now)` (the sole timer source:
+    notice → the 48 h auto-finalize deadline; approval → the start+5 d reminder,
+    then the 7 d deadline, else `null`), `isTerminal`; the DB —
+    `bookWeek` (open a booking, then start the workflow from its returned
+    state), `finalizeBooking` (commit on confirm), `releaseBooking` (clear the
+    holder). M3c wires `apply`+`nextTimer` into signal/timer handlers and calls
+    `finalizeBooking` when the machine reaches `confirmed`.
+    - **M3c conditions on `finalizeBooking` (review I-2 — binding, verify at M3c
+      acceptance):** (a) it is callable ONLY from `BookingWorkflow`'s `confirmed`
+      transition — the sole path that may durably set a holder; (b) it must NEVER
+      be wired to a user-facing route / server action (users may only reach
+      `bookWeek`, whose `auto` path is the sole direct-commit; `notice`/`approval`
+      reach the DB only via the workflow calling `finalizeBooking`); (c) M3c
+      acceptance MUST prove no end-user path reaches a commit without the machine
+      first reaching `confirmed` (the machine's own `apply`→`confirmed` is the
+      gate — a `pending_notice`/`awaiting_approval` state must never be a
+      callable finalize input from any surface).
+  - Integration suite `src/db/bookings.test.ts` (scratch-DB + canonical-roles,
+    allocations.test.ts pattern) proves: auto claim sets the owner, a taken week
+    → `BookingConflictError`, a pending decision writes ZERO rows — pinned by
+    freezing the row's `updated_at` and asserting it is unchanged after the call —
+    and returns the started state, finalize idempotence + competing-owner conflict
+    + re-evaluated denial, the TWO reachable release permissions (rule 3 holder,
+    rule 4a anchor), the optimistic-owner release race (a governance release
+    racing a fresh claim returns `false`, the new holder survives), and a
+    predicate-free cross-tenant RLS scan over booking writes. Schema limitation
+    honored (and recorded, not silently worked around): through `getActorFacts`
+    only an anchor resolves to a household, so BOTH the `notice` decision AND the
+    rule-4b release arm (a non-anchor same-line admin) are unreachable via the
+    service (own-line → `auto`, other → `approval`; no non-holder admin resolves
+    to the week's lineage) — both are implemented and proven in the pure machine
+    and arrive for real with the user→household link.
+  - Known debt (recorded, deliberately NOT touched this round): the `sqlError`
+    cause-chain walker is now a THIRD near-identical copy (allocations.ts,
+    grid.ts, bookings.ts). A shared helper is a sensible future cleanup but is
+    out of scope here (touching the sibling modules' error mapping is riskier
+    than the duplication is worth) — batch it with the next change that already
+    opens those files.
+- **Next: M3c** — the Temporal worker + `BookingWorkflow` driving the M3b machine
+  and calling `bookWeek`/`finalizeBooking`/`releaseBooking`. M2c follow-up #3
+  (materialize off GET into an admin action) also stays open with M3.
+- 352 tests green (`npm run test`), typecheck/lint clean; e2e lane green
+  (`npm run test:e2e`, 5 browser cases) as of M3a — M3b added no UI/schema/
+  e2e surface, so the browser lane is unaffected and was not re-run here (its
+  host-side browser-library + dev-DB-migration prereqs are operator-invoked).
+  The 259 in the M2c entry above is that milestone's historical count.
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
