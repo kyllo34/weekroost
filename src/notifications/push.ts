@@ -53,7 +53,10 @@ export type PushOutcome =
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const VAPID_VALIDITY_S = 12 * 60 * 60;
-const RSA_4096 = 4096; // rs field of the aes128gcm header
+/** The `rs` (record size) field of the aes128gcm header — RFC 8188 §2.1's
+ *  conventional 4096. NOT an RSA parameter: `rs` bounds the largest record
+ *  the encoder may produce; push bodies are far below it. */
+const RECORD_SIZE = 4096;
 
 const b64u = (data: Buffer | Uint8Array): string =>
   Buffer.from(data).toString("base64url");
@@ -62,11 +65,6 @@ function b64uDecode(value: string): Buffer {
   const buf = Buffer.from(value, "base64url");
   if (buf.length === 0) throw new Error("push: empty base64url value");
   return buf;
-}
-
-/** HKDF-SHA256 (RFC 5869) — node's hkdf with a fixed-length output. */
-function hkdf(salt: Uint8Array, ikm: Uint8Array, info: string, length: number): Buffer {
-  return Buffer.from(crypto.hkdfSync("sha256", ikm, salt, Buffer.from(info, "utf8"), length));
 }
 
 /** Rebuild a SPKI DER around a raw uncompressed P-256 point (constant
@@ -135,7 +133,37 @@ export function vapidAuthorization(
   return `vapid t=${jws}, k=${b64u(b64uDecode(keys.publicKey))}`;
 }
 
-/** RFC 8291 aes128gcm body: header(salt|rs|idlen|ua_public) + ciphertext. */
+/**
+ * One aes128gcm payload (RFC 8188 content coding + RFC 8291 §3.4 Web Push
+ * key derivation):
+ *
+ *   body = header ‖ app-server-public-key ‖ AES-128-GCM(padded plaintext)
+ *
+ *   header = salt(16, random) ‖ rs(uint32 BE = 4096) ‖ idlen(1 = 65)
+ *
+ * Key derivation — every input has exactly one role:
+ *
+ *   PRK = HMAC-SHA-256(key = subscription auth secret, message = DH secret)
+ *         The HKDF-Extract shape: the long-lived browser↔push-service secret
+ *         keys this message's ECDH output, so only a holder of `auth` can
+ *         derive the content key — both public keys alone are not enough.
+ *
+ *   INFO = "WebPush: info\0" ‖ appServerPublic ‖ subscriberPublic
+ *         Binds the key material to BOTH endpoints' keys; the receiver
+ *         rebuilds this context from the aes128gcm header plus its own
+ *         subscription point, so material cannot cross subscriptions.
+ *
+ *   OKM  = HKDF(salt = header salt, IKM = PRK, info = INFO)[0..32)
+ *         The random per-message header salt diversifies the expansion — no
+ *         two messages share key material even on one subscription.
+ *         CEK = OKM[0..16), nonce = OKM[16..28).
+ *
+ * Padding (TRAILING, RFC 8188): the encrypted plaintext is
+ * `content ‖ 0x01 ‖ 0x00…` — one delimiter octet, then zero octets up to
+ * the next 16-byte boundary. A receiver strips trailing zeros and the
+ * delimiter to recover the content (JSON bodies never end in 0x00, so the
+ * scan is unambiguous).
+ */
 function encryptPayload(
   plaintext: Buffer,
   target: PushTarget,
@@ -150,26 +178,44 @@ function encryptPayload(
 
   const dhSecret = ecdh(localKeys.private, asPublic);
   const salt = crypto.randomBytes(16);
+
+  // Stage 1 — bind the auth secret to the ECDH secret (Extract shape).
   const prk = crypto.createHmac("sha256", authSecret).update(dhSecret).digest();
-  const keyInfoSalt = Buffer.concat([
+
+  // Stage 2 — expand into message key material: bound to both public keys,
+  // diversified by the per-message header salt.
+  const info = Buffer.concat([
     Buffer.from("WebPush: info", "utf8"),
-    Buffer.from([0]),
+    Buffer.from([0x00]),
     uaPublic,
     asPublic,
   ]);
-  const okm = hkdf(keyInfoSalt, prk, "Content-Encoding: auth\0", 72);
+  const okm = Buffer.from(crypto.hkdfSync("sha256", prk, salt, info, 32));
   const contentKey = okm.subarray(0, 16);
   const nonce = okm.subarray(16, 28);
+
+  // Trailing padding: content ‖ 0x01 delimiter ‖ zeros to the next 16-byte
+  // boundary (see header comment).
+  const paddedLength = Math.ceil((plaintext.length + 1) / 16) * 16;
+  const padded = Buffer.concat([
+    plaintext,
+    Buffer.from([0x01]),
+    Buffer.alloc(paddedLength - plaintext.length - 1, 0x00),
+  ]);
 
   const cipher = crypto.createCipheriv("aes-128-gcm", contentKey, nonce, {
     authTagLength: 16,
   });
-  const padding = Buffer.from([1]); // the pad delimiter byte before the plaintext
-  const ciphertext = Buffer.concat([cipher.update(Buffer.concat([padding, plaintext])), cipher.final(), cipher.getAuthTag()]);
+  const ciphertext = Buffer.concat([
+    cipher.update(padded),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
 
+  // RFC 8188 header: salt | rs | idlen — then the sender's public key.
   const header = Buffer.alloc(16 + 4 + 1);
   salt.copy(header, 0);
-  header.writeUInt32BE(RSA_4096, 16);
+  header.writeUInt32BE(RECORD_SIZE, 16);
   header[20] = uaPublic.length;
   return Buffer.concat([header, uaPublic, ciphertext]);
 }
