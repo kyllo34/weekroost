@@ -477,3 +477,119 @@ describe("seasonYear filter", () => {
     ]);
   });
 });
+
+// ── Inherited M2c follow-ups (test-side only) ───────────────────────────────
+//
+// Placed last so they cannot perturb the assertions above. Both use dedicated
+// fixtures so they never depend on — or change — the shared cabinA state that
+// the season filter test asserts.
+
+describe("releaseWeeks — mixed valid/invalid list (M2c follow-up)", () => {
+  const W7 = "2027-03-02"; // a canonical Tuesday, allocated here
+  const W8 = "2027-03-09"; // a canonical Tuesday, deliberately left unallocated
+  let mixedCabin = "";
+
+  beforeAll(async () => {
+    const rows = await seed!`
+      insert into cabins (tenant_id, name) values (${tenantA}, 'Mixed Cabin')
+      returning id`;
+    mixedCabin = rows[0].id;
+    await allocate(tenantA, mixedCabin, householdA, [W7]);
+  });
+
+  it("deletes only the allocated Tuesdays; invalid + unallocated entries count as 0", async () => {
+    // One real allocation (W7), two non-Tuesdays that can never match a row,
+    // and a valid Tuesday that is not allocated (W8).
+    const released = await releaseWeeks({
+      tenantId: tenantA,
+      cabinId: mixedCabin,
+      weekStarts: [W7, "2027-03-03", "not-a-date", W8],
+      scope: scope!,
+    });
+    expect(released).toBe(1); // only W7 corresponded to an allocation row
+
+    const rows = await listAllocations({
+      tenantId: tenantA,
+      cabinId: mixedCabin,
+      scope: scope!,
+    });
+    expect(rows).toEqual([]); // W7 released, W8 was never allocated
+  });
+});
+
+describe("allocateWeeks — savepoint race branch (M2c follow-up)", () => {
+  const WRACE = "2027-03-16"; // a free Tuesday
+
+  it("a competitor committing between the pre-check and the insert takes the 23505 path", async () => {
+    // (1) A competing transaction inserts the SAME (tenant, cabin, week) and
+    //     stays OPEN — holding the unique row uncommitted. A committed
+    //     competitor would be seen by the pre-check (the wrong branch); an
+    //     uncommitted one is invisible to the pre-check but makes the insert
+    //     block, which is exactly the savepoint race.
+    let releaseHold!: () => void;
+    const holdGate = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+    const holding = scope!.withTenant(tenantA, async (tx) => {
+      await tx`
+        insert into week_reservations (tenant_id, cabin_id, week_start, consent_mode)
+        values (${tenantA}, ${cabinA}, ${WRACE}, 'auto')`;
+      await holdGate; // keep the transaction — and its row lock — open
+    });
+
+    // (2) Start the allocation. The pre-check sees nothing; the insert blocks
+    //     on the held row. Attach the settle handlers immediately so the
+    //     eventual rejection is never "unhandled" while we drive the interleave.
+    const allocating = allocate(tenantA, cabinA, householdA, [WRACE]).then(
+      (ids) => ({ ok: true as const, ids }),
+      (err: unknown) => ({ ok: false as const, err }),
+    );
+
+    // (3) Wait until Postgres reports the allocation's INSERT actively waiting
+    //     on a lock — proof the pre-check already ran and the insert is inside
+    //     the savepoint. Bounded so a wrong-branch slip fails loudly rather
+    //     than silently.
+    const sentinel = postgres(scratch!.appUrl, { max: 1 });
+    try {
+      let blocked = false;
+      for (let i = 0; i < 200 && !blocked; i += 1) {
+        const waiting = await sentinel`
+          select pid from pg_stat_activity
+          where datname = current_database()
+            and pid <> pg_backend_pid()
+            and state = 'active'
+            and wait_event_type = 'Lock'
+            and query ~* 'insert'
+            and query ~* 'week_reservations'`;
+        if (waiting.length > 0) blocked = true;
+        else await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(
+        blocked,
+        "the allocation INSERT should have reached the savepoint and blocked on the held row",
+      ).toBe(true);
+
+      // (4) Commit the competitor: the blocked INSERT now observes the committed
+      //     row → unique violation inside the savepoint → the re-clash payload.
+      releaseHold();
+      await holding;
+    } finally {
+      await sentinel.end();
+    }
+
+    const result = await allocating;
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("allocation unexpectedly succeeded");
+    const err = result.err;
+    expect(err).toBeInstanceOf(AllocationConflictError);
+    expect((err as AllocationConflictError).weekStarts).toEqual([WRACE]);
+
+    // All-or-nothing held: the only surviving row is the competitor's open row;
+    // the allocation wrote nothing.
+    const rows = await scope!.withTenant(tenantA, (tx) =>
+      tx`select household_id from week_reservations where week_start = ${WRACE}`,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].household_id).toBeNull();
+  });
+});
