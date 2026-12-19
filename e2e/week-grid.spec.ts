@@ -1,5 +1,7 @@
 import { expect, test, type Browser } from "@playwright/test";
+import postgres from "postgres";
 
+import { OWNER_URL } from "../src/db/testenv";
 import { SEED, cleanFixtures, seedFixtures } from "./seed";
 
 /**
@@ -10,12 +12,14 @@ import { SEED, cleanFixtures, seedFixtures } from "./seed";
  * Each assertion is written to FAIL under the failure mode it guards —
  * "green" here means the security chain genuinely rendered:
  *
- *  1. Tenant A's grid shows the season's materialized weeks with
- *     POLICY-DERIVED labels: the same allocated week renders `auto` for the
- *     lineage anchor (rule 4a) but `approval` for a member without that line
- *     (rule 5). A broken grid mapping (src/domain/grid.ts) or a season-
- *     materialization slip (src/db/grid.ts) changes the badges or the
- *     week-start set — this spec fails.
+ *  1. Tenant A's grid shows the season's weeks with POLICY-DERIVED labels:
+ *     the same allocated week renders `auto` for the lineage anchor (rule 4a)
+ *     but `approval` for a member without that line (rule 5). A broken grid
+ *     mapping (src/domain/grid.ts) or a fixture-seed slip changes the badges
+ *     or the week-start set — this spec fails. Since M5c phase 2 the GET is
+ *     read-only: the season's rows are SEEDED (e2e/seed.ts), and the only
+ *     write path to them is the admin-gated materialization action this spec
+ *     also exercises below.
  *  2. Tenant B's session on tenant A's route gets the FAIL-CLOSED page
  *     (the authorizeTenant() 403 message) with zero of tenant A's marker
  *     strings in the DOM — not a partial render, not a leak. A chokepoint
@@ -73,9 +77,9 @@ test.describe("tenant A's grid — materialized weeks with policy-derived labels
     const grid = page.getByTestId("week-grid");
     await expect(grid).toBeVisible();
     await expect(grid).toHaveAttribute("data-season-year", String(SEED.season));
-    // The whole ISO season materialized on load: every canonical Tuesday,
-    // nothing more (a broken seasonWeekStarts/materialization map breaks
-    // this count or the specific dates below).
+    // The whole ISO season present (seeded by the fixture — the grid GET is
+    // read-only since M5c): every canonical Tuesday, nothing more (a broken
+    // seasonWeekStarts map in the seed breaks this count or the dates below).
     await expect(grid.locator("li[data-week-start]")).toHaveCount(
       SEED.seasonWeekCount,
     );
@@ -189,7 +193,80 @@ test.describe("cross-tenant fail-closed", () => {
     ).toHaveCount(0);
     await expect(
       page.locator(`li[data-week-start="${SEED.firstWeek}"]`),
-    ).toHaveCount(1); // B's own season is materialized — just fully open
+    ).toHaveCount(1); // B's own season is seeded — just fully open
+
+    await context.close();
+  });
+});
+
+test.describe("week-grid materialization — admin action, member-blind", () => {
+  test("the affordance renders for an admin only; members never see it", async ({
+    browser,
+  }) => {
+    // Two sign-ins in this test — give the rate-limiter retry loop headroom.
+    test.slow();
+    const form = "grid-materialize-form";
+
+    // Member: the grid renders, but NO materialization control does.
+    const memberContext = await signedInContext(browser, SEED.emailC);
+    const memberPage = await memberContext.newPage();
+    await memberPage.goto(seasonPath(SEED.tenantA));
+    await expect(memberPage.getByTestId("week-grid")).toBeVisible();
+    await expect(memberPage.getByTestId(form)).toHaveCount(0);
+    await expect(
+      memberPage.getByRole("button", { name: "Materialize season" }),
+    ).toHaveCount(0);
+    await memberContext.close();
+
+    // Admin: the SAME page now carries the control.
+    const adminContext = await signedInContext(browser, SEED.emailA);
+    const adminPage = await adminContext.newPage();
+    await adminPage.goto(seasonPath(SEED.tenantA));
+    await expect(adminPage.getByTestId(form)).toHaveCount(1);
+    await expect(
+      adminPage.getByRole("button", { name: "Materialize season" }),
+    ).toHaveCount(1);
+    await adminContext.close();
+  });
+
+  test("an admin's POST gap-fills a removed open week (mutation-proven)", async ({
+    browser,
+  }) => {
+    // Delete ONE open week behind the server's back (owner SQL), confirm the
+    // grid loses it, then restore it through the REAL action POST. If the
+    // action did not genuinely write, the week would stay missing — the count
+    // assertion below fails. (The allocated firstWeek is untouched.)
+    const sql = postgres(OWNER_URL, { max: 1 });
+    try {
+      await sql`
+        delete from week_reservations
+        where tenant_id = ${SEED.tenantA}
+          and cabin_id = (select id from cabins
+            where name = ${SEED.cabinA} and tenant_id = ${SEED.tenantA})
+          and week_start = ${SEED.openWeek}`;
+    } finally {
+      await sql.end();
+    }
+
+    const context = await signedInContext(browser, SEED.emailA);
+    const page = await context.newPage();
+    await page.goto(seasonPath(SEED.tenantA));
+
+    const grid = page.getByTestId("week-grid");
+    const removed = grid.locator(`li[data-week-start="${SEED.openWeek}"]`);
+    await expect(removed).toHaveCount(0); // the GET no longer re-materializes
+
+    // The real form POST → the action authorizes, gap-fills, redirects with a
+    // notice. Mutation-proven: the deleted week returns ONLY if the action wrote.
+    await page.getByRole("button", { name: "Materialize season" }).click();
+    await expect(page).toHaveURL(/notice=/);
+    await expect(page.getByTestId("grid-notice")).toContainText(
+      `Materialized 1 new open week for season ${SEED.season}`,
+    );
+    await expect(removed).toHaveCount(1);
+    await expect(grid.locator("li[data-week-start]")).toHaveCount(
+      SEED.seasonWeekCount,
+    );
 
     await context.close();
   });

@@ -4,6 +4,7 @@ import { hashPassword } from "better-auth/crypto";
 import postgres from "postgres";
 
 import { OWNER_URL } from "../src/db/testenv";
+import { seasonWeekStarts } from "../src/domain/weeks";
 
 /**
  * The e2e fixture seed (M3a browser lane).
@@ -22,6 +23,11 @@ import { OWNER_URL } from "../src/db/testenv";
  * whose anchor and a non-anchor member derive DIFFERENT policy badges on the
  * same allocated week, and one user who is a member of BOTH tenants (the
  * dual-member is what makes a per-request tenant-scope leak observable).
+ *
+ * Since M5c phase 2 the week-grid GET is READ-ONLY (materialization moved
+ * into an admin-gated action — M2c follow-up #3), so the season's open weeks
+ * are seeded HERE: the spec seeds what it asserts instead of riding a
+ * read-time side effect.
  */
 
 // Fixed fixture ids (the `e2e` prefix keeps them unmistakable in the dev DB).
@@ -69,8 +75,10 @@ export async function cleanFixtures(): Promise<void> {
 
 /** Seed tenant A + tenant B the way the identity suites do: verified users
  *  with credential accounts (better-auth's own password hash), tenant roots
- *  inserted as the owner role, and one allocation on A's cabin so the grid
- *  mixes an allocated week with materialized open weeks. */
+ *  inserted as the owner role, one allocation on A's cabin so the grid mixes
+ *  an allocated week with materialized open weeks, and the full season's open
+ *  weeks materialized on both cabins (the grid GET no longer writes — see the
+ *  file header). */
 export async function seedFixtures(): Promise<void> {
   await cleanFixtures();
   const sql = postgres(OWNER_URL, { max: 1 });
@@ -100,6 +108,7 @@ export async function seedFixtures(): Promise<void> {
         (${SEED.tenantB}, ${SEED.cabinB})
       returning id, tenant_id`;
     const cabinA = cabins.find((c) => c.tenant_id === SEED.tenantA)!.id;
+    const cabinB = cabins.find((c) => c.tenant_id === SEED.tenantB)!.id;
     await sql`
       insert into households (tenant_id, name, anchor_user_id) values
         (${SEED.tenantA}, ${SEED.lineA}, ${SEED.userA}),
@@ -125,6 +134,26 @@ export async function seedFixtures(): Promise<void> {
          (select id from households
            where name = ${SEED.lineA} and tenant_id = ${SEED.tenantA}),
          'notice', ${SEED.firstWeek})`;
+
+    // Materialize the season's open weeks on BOTH cabins — exactly what the
+    // grid route used to guarantee on load (M2c follow-up #3 moved that write
+    // into an admin-gated action, so the SEED now provides it: the spec seeds
+    // what it asserts). ON CONFLICT DO NOTHING mirrors materializeSeason's
+    // gap-fill semantics — the allocated week above stands untouched.
+    const weeks = seasonWeekStarts(SEED.season);
+    for (const [tenantId, cabinId] of [
+      [SEED.tenantA, cabinA],
+      [SEED.tenantB, cabinB],
+    ] as const) {
+      for (const weekStart of weeks) {
+        await sql`
+          insert into week_reservations
+            (tenant_id, cabin_id, household_id, owner_user_id, consent_mode, week_start)
+          values
+            (${tenantId}, ${cabinId}, null, null, 'auto', ${weekStart})
+          on conflict (tenant_id, cabin_id, week_start) do nothing`;
+      }
+    }
   } finally {
     await sql.end();
   }
