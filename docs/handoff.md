@@ -392,6 +392,44 @@
     `listApprovalQueue`'s week refs; `releaseBooking` stays the governance
     release. M2c follow-up #3 (materialize off GET into an admin action) stays
     open.
+- **M5b-1 done** (AnnualDraft DATA PLANE — migration 0003, controller `692d187`;
+  builder: q4 `ses_d748661c`, A row; controller-decided architecture in the
+  brief, builder implemented it, per PLAN §14):
+  - `src/domain/annualDraft.ts` — pure machine (booking.ts pattern):
+    `priorityOrder(households, seasonYear)` = canonical id order rotated by
+    `(i + seasonYear) % count`; sequential turns per household
+    (`pending → submitted | expired`); a submitted pick is a claim later
+    turns AND fallbacks must see; fallback = last season's weeks minus
+    accumulated claims, computed at expiry in priority order;
+    `publishPlan(state)` only when every session resolved, collision-free by
+    construction. Rejections return the same state reference (replay-
+    convergent).
+  - `src/db/annualDrafts.ts` + migration `0003_shiny_wallow`
+    (`annual_drafts`, `annual_draft_picks`; FORCE'd RLS, composite
+    `(tenant_id,…)` FKs, DELETE revoked on receipts, Tuesday/status/season
+    CHECKs, UNIQUE (tenant,season_year) + (draft,household,week_start)).
+    `startDraft` idempotent; `publishDraft` ONE transaction re-checking
+    every plan week and allocating through `allocateWeeks` — explicitly NO
+    second insert path (its clash-guard is the race arbiter); replay of a
+    landed publish is a clean no-op. All access via `withTenant` +
+    `drizzleScoped`.
+  - **Incident note (2026-12-18, controller):** after acceptance, the first
+    controller commit+merge (`4130084`) VANISHED from this checkout — branch
+    rewound to base with the files left uncommitted, its reflog entries
+    gone, the object pruned; no script in `/repos/scripts` performs such a
+    rollback. The remote never received it, so nothing leaked. Recovery was
+    a clean re-commit (`692d187`) verified via the independent read-only
+    channel before push. Mitigation now in force: after a builder goes idle,
+    commit → verify from a second channel → push immediately, and never
+    trust "Already on/Updated" lines alone. If this recurs, suspect a
+    concurrent actor in this checkout and freeze it for forensics.
+  - **Next (M5b-2):** the `AnnualDraft` Temporal workflow (per-session
+    deadlines driving `apply(expireSession)`, notification fan-out per turn,
+    `publishDraft` as the closing activity, operator-trigger route), admin
+    draft UI + browser spec. Baselines: Vitest **555 (22 files)**; browser
+    specs 17. q4 hit the §8 writer bar (5 A rows) and is now
+    builder-of-course for bounded slices; the workflow's replay-safety core
+    stays controller-reviewed line-by-line.
 
 ### Web push dev setup (VAPID) — optional flag
 
@@ -427,7 +465,7 @@ to one).
   suite if that ever changes. Inbox/DLQ navigation links belong to whichever
   milestone owns the tenant-page index. M2c follow-up #3 (materialize off GET
   into an admin action) stays open.
-- 482 Vitest tests green (20 files) + 17 browser specs; typecheck/lint/build
+- 555 Vitest tests green (22 files) + 17 browser specs; typecheck/lint/build
   clean (M5a counts; the 259/352/363/453 figures in earlier entries are those
   milestones' historical counts).
 - The two former M1d obligations (composite FKs; provisioning role shape) are
