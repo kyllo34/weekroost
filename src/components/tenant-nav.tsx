@@ -7,11 +7,13 @@
  * render on the server AND are unit-testable by static-markup rendering on
  * the Vitest node lane.
  *
- * Gating mirror: the DLQ link renders ONLY for the `admin` role — the same
- * verdict `authorizeAdmin()` applies at the route (`src/app/t/[tenantId]/dlq`)
- * and its retry action. This is display-layer redundancy, NOT the boundary:
- * a member who types the DLQ URL still gets the fail-closed 403 message
- * (proven by the M4 browser spec). Routes render this AFTER their
+ * Gating mirror: the Annual-draft trigger and the DLQ links render ONLY for
+ * the `admin` role — the same verdict `authorizeAdmin()` applies at their
+ * routes (`src/app/t/[tenantId]/draft/admin`, `src/app/t/[tenantId]/dlq`) and
+ * their actions. This is display-layer redundancy, NOT the boundary: a member
+ * who types either gated URL still gets the fail-closed 403 message (the draft
+ * BOARD itself is member-visible; only its trigger surface is admin-gated).
+ * Routes render this AFTER their
  * authorize step, so an unauthenticated or non-member visitor never sees a
  * nav at all.
  */
@@ -31,12 +33,15 @@ interface NavLink {
   adminOnly?: boolean;
 }
 
-/** Member-visible surface set; the DLQ entry is owner/admin tooling. */
+/** Member-visible surface set; the draft trigger and the DLQ entries are
+ *  owner/admin tooling (members reach the draft board by direct URL — the
+ *  entry itself mirrors the admin gate at `/draft/admin`). */
 function navLinks(tenantId: string): NavLink[] {
   return [
     { href: `/t/${tenantId}`, label: "Dashboard" },
     { href: `/t/${tenantId}/week-grid`, label: "Week grid" },
     { href: `/t/${tenantId}/inbox`, label: "Inbox" },
+    { href: `/t/${tenantId}/draft`, label: "Annual draft", adminOnly: true },
     { href: `/t/${tenantId}/dlq`, label: "Deliveries & DLQ", adminOnly: true },
   ];
 }

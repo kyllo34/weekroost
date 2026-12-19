@@ -29,6 +29,7 @@ describe("TenantNav", () => {
       `/t/${TENANT}/inbox`,
     ]);
     expect(html).not.toContain(`/t/${TENANT}/dlq`);
+    expect(html).not.toContain(`/t/${TENANT}/draft`);
     expect(html).not.toContain("Deliveries &amp; DLQ");
   });
 
@@ -43,9 +44,11 @@ describe("TenantNav", () => {
       `/t/${TENANT}`,
       `/t/${TENANT}/week-grid`,
       `/t/${TENANT}/inbox`,
+      `/t/${TENANT}/draft`,
       `/t/${TENANT}/dlq`,
     ]);
-    // The DLQ label survives HTML escaping in static markup.
+    // The admin labels survive HTML escaping in static markup.
+    expect(html).toContain("Annual draft");
     expect(html).toContain("Deliveries &amp; DLQ");
   });
 

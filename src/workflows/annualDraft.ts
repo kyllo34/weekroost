@@ -133,6 +133,10 @@ export interface DraftStatusView {
   priorityOrder: readonly string[];
   /** Whose turn it is; null when every session resolved. */
   currentTurn: string | null;
+  /** The CURRENT turn's session deadline (ISO); null pre-boot / when closed.
+   *  The page shows it so the holding household knows when its window lapses
+   *  (the machine models state only — the workflow owns this timing). */
+  sessionDeadline: string | null;
   /** Per-household sessions IN PRIORITY ORDER. */
   sessions: DraftSessionView[];
   /** The most recent rejections (bounded; oldest dropped past the cap). */
@@ -201,6 +205,7 @@ function buildStatusView(
   draftId: string | null,
   state: DraftState | null,
   rejections: DraftRejectionFact[],
+  sessionDeadline: string | null,
 ): DraftStatusView {
   if (state === null) {
     return {
@@ -209,6 +214,7 @@ function buildStatusView(
       status: "collecting",
       priorityOrder: [],
       currentTurn: null,
+      sessionDeadline: null,
       sessions: [],
       rejections: [...rejections],
     };
@@ -231,6 +237,7 @@ function buildStatusView(
     status: isClosed(state) ? "closed" : "collecting",
     priorityOrder: [...state.priorityOrder],
     currentTurn: currentTurn(state),
+    sessionDeadline,
     sessions,
     rejections: [...rejections],
   };
@@ -262,7 +269,7 @@ export async function AnnualDraftWorkflow(
   // must never interleave transitions; the booking.ts pattern).
   setHandler(draftPickSignal, (signal) => void queue.push({ signal }));
   setHandler(draftStatusQuery, () =>
-    buildStatusView(seasonYear, draftId, state, rejections),
+    buildStatusView(seasonYear, draftId, state, rejections, deadline),
   );
 
   /** Fan a turn notification out to the household's anchor (best-effort by

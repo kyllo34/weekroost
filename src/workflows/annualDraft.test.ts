@@ -44,6 +44,11 @@ import {
   type DraftPickSignal,
   type DraftStatusView,
 } from "./annualDraft";
+import type {
+  DraftPickSignalPayload,
+  DraftRunResultLocal,
+  DraftStatusViewLocal,
+} from "../lib/draft";
 
 /** M5b-2 acceptance: `AnnualDraftWorkflow` over the M5b-1 machine + data
  *  plane, on the Temporal TIME-SKIPPING TEST SERVER — booking.test.ts's
@@ -853,4 +858,25 @@ describe("real pipeline against scratch Postgres (M5b-1 service seam)", () => {
     },
     180_000,
   );
+});
+/* ─── Web-glue contract mirrors ───────────────────────────────────────────── */
+
+/** The web seam (src/lib/draft.ts) declares STRUCTURAL mirrors of the wire
+ *  contract instead of importing this module (the shipped static scan counts an
+ *  `import type` edge — rule C). This pin keeps the mirrors honest: the type-
+ *  level gate below compiles ONLY while each mirror and its real counterpart
+ *  are MUTUALLY assignable, so any drift on either side breaks typecheck here.
+ *  The runtime assertion documents the gate for readers of the suite. */
+describe("web glue mirrors (src/lib/draft.ts) stay faithful to the contract", () => {
+  /** Compile-time gate: true only when A and B are mutually assignable. */
+  type Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+  it("pin: signal payload, status view and result mirrors are mutually assignable", () => {
+    const pins: {
+      pick: Mutual<DraftPickSignalPayload, DraftPickSignal>;
+      view: Mutual<DraftStatusViewLocal, DraftStatusView>;
+      result: Mutual<DraftRunResultLocal, AnnualDraftWorkflowResult>;
+    } = { pick: true, view: true, result: true };
+    expect(pins).toEqual({ pick: true, view: true, result: true });
+  });
 });
