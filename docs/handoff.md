@@ -5,7 +5,7 @@
 > `docs/ARCHITECTURE.md` (security model; the former M1d obligations are now
 > shipped contract there).
 
-## Where we are (2026-12-18)
+## Where we are (2026-12-19)
 
 - **M0–M1d done**: scaffold, dev compose stack, two-role database
   (`weekroost` owner / `weekroost_app` request role), core schema, `withTenant`
@@ -431,6 +431,47 @@
     builder-of-course for bounded slices; the workflow's replay-safety core
     stays controller-reviewed line-by-line.
 
+- **M5b-2 done** (AnnualDraft WORKFLOW + WEB SEAM + BROWSER LANE — built by
+  the q4 fleet lane on `fleet-m5b2-draft-workflow` in three phases
+  (`4f7b525` workflow+activities, `39c6537` web seam + routes, `e9be119`
+  browser specs + two honesty fixes); controller acceptance 2026-12-19):
+  - `src/workflows/annualDraft.ts` — per-session deadline runs
+    `Promise.race([timer, condition(queue-drained)])`; the race is the ONLY
+    drain (timer branch settles the queue before expiring, so a signal that
+    lands the same instant is honestly consumed); `recordPick` is awaited
+    BEFORE the resolution becomes query-visible (a status view never
+    outruns its receipts); publish is the closing all-or-NOTHING activity —
+    its failure stays OPEN and FAILED, and the activity error propagates
+    RAW because re-wrapping reclassifies it as a retryable workflow-task
+    error (endless replay loop, observed empirically — same shape as
+    `finalizeBooking`).
+  - `src/lib/draft.ts` is the only Temporal-SDK import outside
+    `src/temporal/worker.ts` and tests (verified repo-wide); the admin
+    trigger route gates `authorizeAdmin()` before both the start action and
+    the page render; the member board at `/t/[tenantId]/draft` renders the
+    receipts projection with an explicit unavailability note when no run is
+    live. Draft notifications ride M4's booking kinds as a documented
+    interim — verified they cannot enter the approval panel, which keys on
+    `approval_requested|reminder` only.
+  - **Controller acceptance evidence:** replay-safety read line-by-line
+    (workflow-sandbox `Date.now` only at patched-clock points; pure
+    `Date.parse` arithmetic elsewhere); Vitest **578 (25 files)** and
+    `next build` with ZERO Temporal env both reproduced independently; full
+    Playwright lane **23/23** (week-grid 5, M4 6, M5a 6, M5b-2 6) — the
+    browser lane now runs in the controller's container too via a
+    user-space Debian library bootstrap (no root; env notes are outside
+    this repo).
+  - Rulings: "Annual draft" nav entry is `adminOnly`, mirroring the trigger
+    gate — members reach the board by URL; **M5c follow-up:** split the
+    member-visible BOARD entry from the admin TRIGGER entry.
+  - Push note (human-side): an operator mis-tap pushed the fleet branch
+    before acceptance finished. Public-safe scan on the full branch diff:
+    zero hits; `main` was untouched; the branch is kept as the merge
+    source.
+  - **Next (M5c candidates):** board-vs-trigger nav split; dedicated
+    draft notification kinds once draft states get user-visible terminals;
+    M2c follow-up #3 (materialize off GET) still open.
+
 ### Web push dev setup (VAPID) — optional flag
 
 Push runs ONLY with keys configured; everything degrades honestly without them
@@ -465,9 +506,9 @@ to one).
   suite if that ever changes. Inbox/DLQ navigation links belong to whichever
   milestone owns the tenant-page index. M2c follow-up #3 (materialize off GET
   into an admin action) stays open.
-- 555 Vitest tests green (22 files) + 17 browser specs; typecheck/lint/build
-  clean (M5a counts; the 259/352/363/453 figures in earlier entries are those
-  milestones' historical counts).
+- 578 Vitest tests green (25 files) + 23 browser specs; typecheck/lint/build
+  clean (M5b-2 counts; the 259/352/363/453/555 figures in earlier entries are
+  those milestones' historical counts).
 - The two former M1d obligations (composite FKs; provisioning role shape) are
   shipped; ARCHITECTURE now records them as the standing DB contract.
 
