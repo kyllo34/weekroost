@@ -495,6 +495,28 @@
     dedicated draft notification kinds once draft states reach user-visible
     terminals. Baselines: Vitest **578 (25 files)**; browser specs **25**.
 
+- **M5c-2 done** (dedicated draft notification kinds — q4 lane,
+  `fleet-m5c2-draft-kinds` @ `46e7a5e`):
+  - The four AnnualDraft events now have their own kinds
+    (`draft_turn_open`/`draft_picked`/`draft_expired`/`draft_rejected`);
+    the M5b-2 interim (drafts riding booking kinds via `draftKindFor`) is
+    closed — the mapping is now one-to-one and documented in place.
+  - Schema CHECK widened by migration `0004_aromatic_lionheart` (CHECK
+    drop/recreate only); applied to the canonical dev store at acceptance.
+    Inbox chips: "Draft turn open / Pick recorded / Turn expired / Pick
+    rejected". `composeNotification` gained four explicit fallback arms
+    (controller-authored copy, no `default:` — the exhaustiveness guard
+    stays); the draft path's explicit title/body overrides them.
+  - Process first: the builder STOPPED AND REPORTED at a cross-ownership
+    typecheck collision instead of forking — adjudicated by the controller
+    (ruling → resume → finish, zero further questions).
+  - Controller acceptance (2026-12-19): full diff reviewed; **583/583
+    vitest (25 files), zero-env build, Playwright 25/25** reproduced;
+    public-safe scan ZERO hits. Note: the vitest suite shares one scratch
+    DB + temporal test-server — CONCURRENT runs cascade into file-level
+    DB failures (observed); acceptance runs are sequential-only. Baselines:
+    Vitest **583 (25 files)**; browser specs **25**.
+
 ### Web push dev setup (VAPID) — optional flag
 
 Push runs ONLY with keys configured; everything degrades honestly without them
@@ -529,7 +551,7 @@ to one).
   suite if that ever changes. Inbox/DLQ navigation links belong to whichever
   milestone owns the tenant-page index. M2c follow-up #3 (materialize off GET
   into an admin action) stays open.
-- 578 Vitest tests green (25 files) + 25 browser specs; typecheck/lint/build
+- 583 Vitest tests green (25 files) + 25 browser specs; typecheck/lint/build
   clean (M5b-2 counts; the 259/352/363/453/555 figures in earlier entries are
   those milestones' historical counts).
 - The two former M1d obligations (composite FKs; provisioning role shape) are
