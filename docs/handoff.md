@@ -472,6 +472,29 @@
     draft notification kinds once draft states get user-visible terminals;
     M2c follow-up #3 (materialize off GET) still open.
 
+- **M5c done** (adjudicated cleanups — q4 lane, `fleet-m5c-cleanups`:
+  `5eba549` nav split, `fe85e05` materialize off GET, `f167a1f` controller
+  doc-sweep):
+  - Nav now carries a member-visible **Draft board** (`/draft`) and a separate
+    admin-only **Annual draft** trigger (`/draft/admin`) — the M5b-2 follow-up
+    ruling executed; route gates unchanged, display layer mirrors them.
+  - **M2c follow-up #3 closed**: the week-grid GET is strictly read-only;
+    `materializeSeason` lives in an `authorizeAdmin` server action
+    (`week-grid/actions.ts`) — refs-only form, server-side cabin resolution,
+    honest redirect notices, idempotent by the ON CONFLICT gap-fill. The e2e
+    seed now materializes what the specs assert (same conflict semantics as
+    the action), and two new browser proofs cover admin-only rendering and a
+    mutation-proven delete→POST→restore round-trip.
+  - Controller acceptance (2026-12-19): full diff reviewed (authz before any
+    write; seed verified against `materializeSeason`'s insert shape);
+    **578/578 vitest, zero-env build, Playwright 25/25** reproduced in the
+    controller lane; public-safe scan ZERO hits.
+  - **Next:** M6 (email + DKIM, deploy + tunnel + hardening, demo seed,
+    watchdog — operator decisions pending on email provider/domain and deploy
+    target) then M7 (README/screenshots/polish). Remaining recorded follow-up:
+    dedicated draft notification kinds once draft states reach user-visible
+    terminals. Baselines: Vitest **578 (25 files)**; browser specs **25**.
+
 ### Web push dev setup (VAPID) — optional flag
 
 Push runs ONLY with keys configured; everything degrades honestly without them
@@ -506,7 +529,7 @@ to one).
   suite if that ever changes. Inbox/DLQ navigation links belong to whichever
   milestone owns the tenant-page index. M2c follow-up #3 (materialize off GET
   into an admin action) stays open.
-- 578 Vitest tests green (25 files) + 23 browser specs; typecheck/lint/build
+- 578 Vitest tests green (25 files) + 25 browser specs; typecheck/lint/build
   clean (M5b-2 counts; the 259/352/363/453/555 figures in earlier entries are
   those milestones' historical counts).
 - The two former M1d obligations (composite FKs; provisioning role shape) are
