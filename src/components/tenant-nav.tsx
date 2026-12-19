@@ -7,13 +7,15 @@
  * render on the server AND are unit-testable by static-markup rendering on
  * the Vitest node lane.
  *
- * Gating mirror: the Annual-draft trigger and the DLQ links render ONLY for
+ * Gating mirror: the Annual-draft TRIGGER and the DLQ links render ONLY for
  * the `admin` role — the same verdict `authorizeAdmin()` applies at their
  * routes (`src/app/t/[tenantId]/draft/admin`, `src/app/t/[tenantId]/dlq`) and
  * their actions. This is display-layer redundancy, NOT the boundary: a member
- * who types either gated URL still gets the fail-closed 403 message (the draft
- * BOARD itself is member-visible; only its trigger surface is admin-gated).
- * Routes render this AFTER their
+ * who types either gated URL still gets the fail-closed 403 message. The draft
+ * BOARD entry (`/t/[tenantId]/draft`) is member-visible — every member has a
+ * nav path to the receipts projection they legitimately use (M5c ruling, M5b-2
+ * follow-up: the member board and the admin trigger are SEPARATE entries,
+ * mirroring their separate route gates). Routes render this AFTER their
  * authorize step, so an unauthenticated or non-member visitor never sees a
  * nav at all.
  */
@@ -22,7 +24,8 @@ import type { TenantRole } from "../lib/authz";
 
 export interface TenantNavProps {
   tenantId: string;
-  /** The viewer's resolved role (TenantContext) — decides the DLQ link. */
+  /** The viewer's resolved role (TenantContext) — decides the admin-only
+   *  entries (the annual-draft trigger and the DLQ). */
   role: TenantRole;
 }
 
@@ -33,15 +36,17 @@ interface NavLink {
   adminOnly?: boolean;
 }
 
-/** Member-visible surface set; the draft trigger and the DLQ entries are
- *  owner/admin tooling (members reach the draft board by direct URL — the
- *  entry itself mirrors the admin gate at `/draft/admin`). */
+/** The full tenant surface set: the draft BOARD is member-visible (its route
+ *  gate is authorizeTenant), while the annual-draft TRIGGER and the DLQ entries
+ *  are owner/admin tooling (their route gates are authorizeAdmin — these entries
+ *  mirror those gates at display layer only). */
 function navLinks(tenantId: string): NavLink[] {
   return [
     { href: `/t/${tenantId}`, label: "Dashboard" },
     { href: `/t/${tenantId}/week-grid`, label: "Week grid" },
     { href: `/t/${tenantId}/inbox`, label: "Inbox" },
-    { href: `/t/${tenantId}/draft`, label: "Annual draft", adminOnly: true },
+    { href: `/t/${tenantId}/draft`, label: "Draft board" },
+    { href: `/t/${tenantId}/draft/admin`, label: "Annual draft", adminOnly: true },
     { href: `/t/${tenantId}/dlq`, label: "Deliveries & DLQ", adminOnly: true },
   ];
 }

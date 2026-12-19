@@ -292,7 +292,7 @@ test.describe("draft board — the durable fallback render", () => {
 });
 
 test.describe("draft admin — navigation, listing and the honest trigger", () => {
-  test("admins see the Annual draft nav link; members do not", async ({
+  test("the nav split: everyone sees the Draft board entry; only admins the Annual draft trigger", async ({
     browser,
   }) => {
     // Two sign-ins in this test — give the rate-limiter retry loop headroom.
@@ -302,17 +302,40 @@ test.describe("draft admin — navigation, listing and the honest trigger", () =
     const adminContext = await signedInContext(browser, FIX.adminEmail);
     const adminPage = await adminContext.newPage();
     await adminPage.goto(dashboardPath);
-    const adminLink = adminPage
+    // The member-visible BOARD entry renders for the admin too …
+    const adminBoardLink = adminPage
+      .getByTestId("tenant-nav-link")
+      .filter({ hasText: "Draft board" });
+    await expect(adminBoardLink).toHaveCount(1);
+    await expect(adminBoardLink).toHaveAttribute(
+      "href",
+      `/t/${FIX.tenantDraft}/draft`,
+    );
+    // … and the admin-only TRIGGER entry points at its own gated route.
+    const adminTriggerLink = adminPage
       .getByTestId("tenant-nav-link")
       .filter({ hasText: "Annual draft" });
-    await expect(adminLink).toHaveCount(1);
-    await expect(adminLink).toHaveAttribute("href", `/t/${FIX.tenantDraft}/draft`);
+    await expect(adminTriggerLink).toHaveCount(1);
+    await expect(adminTriggerLink).toHaveAttribute(
+      "href",
+      `/t/${FIX.tenantDraft}/draft/admin`,
+    );
     await adminContext.close();
 
     const memberContext = await signedInContext(browser, FIX.memberEmail);
     const memberPage = await memberContext.newPage();
     await memberPage.goto(dashboardPath);
     await expect(memberPage.getByTestId("tenant-nav")).toBeVisible();
+    // The member HAS a nav path to the board they legitimately use …
+    const memberBoardLink = memberPage
+      .getByTestId("tenant-nav-link")
+      .filter({ hasText: "Draft board" });
+    await expect(memberBoardLink).toHaveCount(1);
+    await expect(memberBoardLink).toHaveAttribute(
+      "href",
+      `/t/${FIX.tenantDraft}/draft`,
+    );
+    // … but NOT the admin-only trigger entry.
     await expect(
       memberPage.getByTestId("tenant-nav-link").filter({ hasText: "Annual draft" }),
     ).toHaveCount(0);
