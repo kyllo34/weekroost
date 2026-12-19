@@ -64,7 +64,7 @@ export async function startDraftForSeason(formData: FormData): Promise<void> {
   if (!result.ok) {
     backToAdmin(
       tenantId,
-      `Could not reach the draft service (${result.reason}). Nothing was started.`,
+      `Could not reach the draft service (${result.reason}). Nothing was started for season ${seasonYear}.`,
     );
   }
   if (result.value.alreadyRunning) {

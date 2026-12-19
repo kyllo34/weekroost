@@ -517,28 +517,34 @@ export async function getDraftBoard(
       list.push(receipt);
       receiptsByHousehold.set(receipt.householdId, list);
     }
-    const sessions: DraftBoardSession[] = order.map((householdId) => {
-      const receipts = receiptsByHousehold.get(householdId) ?? [];
-      if (receipts.length === 0) {
-        return {
-          householdId,
-          householdName: displayName(householdId),
-          status: "pending",
-          weekStarts: [],
-          source: null,
-          at: null,
-        };
-      }
-      const last = receipts[receipts.length - 1];
-      return {
-        householdId,
-        householdName: displayName(householdId),
-        status: last.source === "picked" ? "submitted" : "expired",
-        weekStarts: receipts.map((r) => r.weekStart).sort(),
-        source: last.source,
-        at: last.submittedAt,
-      };
-    });
+    // No draft row ⇒ NO sessions to project: a season that was never opened
+    // renders as an empty board, not a rotation of phantom pending turns (the
+    // browser lane caught exactly that lie — honesty at the source).
+    const sessions: DraftBoardSession[] =
+      row === null
+        ? []
+        : order.map((householdId) => {
+            const receipts = receiptsByHousehold.get(householdId) ?? [];
+            if (receipts.length === 0) {
+              return {
+                householdId,
+                householdName: displayName(householdId),
+                status: "pending",
+                weekStarts: [],
+                source: null,
+                at: null,
+              };
+            }
+            const last = receipts[receipts.length - 1];
+            return {
+              householdId,
+              householdName: displayName(householdId),
+              status: last.source === "picked" ? "submitted" : "expired",
+              weekStarts: receipts.map((r) => r.weekStart).sort(),
+              source: last.source,
+              at: last.submittedAt,
+            };
+          });
     const pending = sessions.find((s) => s.status === "pending");
     return {
       seasonYear,
