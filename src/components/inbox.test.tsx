@@ -43,6 +43,10 @@ describe("notificationKindLabel / formatInstant", () => {
       "booking_cancelled",
       "booking_declined",
       "booking_expired",
+      "draft_turn_open",
+      "draft_picked",
+      "draft_expired",
+      "draft_rejected",
     ];
     for (const kind of kinds) {
       expect(notificationKindLabel(kind).length).toBeGreaterThan(0);

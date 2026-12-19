@@ -363,7 +363,7 @@ export const notificationDeliveries = pgTable(
     ),
     check(
       "notification_deliveries_kind_valid",
-      sql`${t.kind} in ('notice_started', 'approval_requested', 'reminder', 'booking_confirmed', 'booking_cancelled', 'booking_declined', 'booking_expired')`,
+      sql`${t.kind} in ('notice_started', 'approval_requested', 'reminder', 'booking_confirmed', 'booking_cancelled', 'booking_declined', 'booking_expired', 'draft_turn_open', 'draft_picked', 'draft_expired', 'draft_rejected')`,
     ),
     check(
       "notification_deliveries_channel_valid",

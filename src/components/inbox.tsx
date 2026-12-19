@@ -31,6 +31,10 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   booking_cancelled: "Cancelled",
   booking_declined: "Declined",
   booking_expired: "Expired",
+  draft_turn_open: "Draft turn open",
+  draft_picked: "Pick recorded",
+  draft_expired: "Turn expired",
+  draft_rejected: "Pick rejected",
 };
 
 export function notificationKindLabel(kind: NotificationKind): string {

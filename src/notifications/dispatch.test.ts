@@ -625,3 +625,80 @@ describe("composeNotification / payloadRefFor", () => {
     expect(payloadRefFor(CABIN, WEEK)).toBe(`booking:${CABIN}:${WEEK}`);
   });
 });
+
+// ---------------------------------------------------------------------------
+// M5c-2: dedicated draft kinds — canonical fallbacks + explicit-copy override
+// ---------------------------------------------------------------------------
+
+describe("composeNotification — M5c-2 draft fallback pairs (pure)", () => {
+  // One test per draft kind, pinning the ADJUDICATED fallback pair exactly.
+  // The draft path composes its own richer copy upstream and passes it
+  // explicitly (composeDraftCopy), so these arms backstop the vocabulary —
+  // week-free by construction (the week slot carries a draft token, never a
+  // week_start), which the not.toContain assertions pin alongside the pairs.
+  it("draft_turn_open falls back to the adjudicated pair", () => {
+    const composed = composeNotification("draft_turn_open", { weekStart: WEEK });
+    expect(composed.title).toBe("Annual draft — your turn");
+    expect(composed.body).toBe(
+      "Your family line may submit week picks for this season's draft.",
+    );
+    expect(composed.title).not.toContain(WEEK);
+    expect(composed.body).not.toContain(WEEK);
+  });
+
+  it("draft_picked falls back to the adjudicated pair", () => {
+    const composed = composeNotification("draft_picked", { weekStart: WEEK });
+    expect(composed.title).toBe("Annual draft — picks recorded");
+    expect(composed.body).toBe(
+      "Your family line's week picks were recorded for this season's draft.",
+    );
+    expect(composed.title).not.toContain(WEEK);
+    expect(composed.body).not.toContain(WEEK);
+  });
+
+  it("draft_expired falls back to the adjudicated pair", () => {
+    const composed = composeNotification("draft_expired", { weekStart: WEEK });
+    expect(composed.title).toBe("Annual draft — turn expired");
+    expect(composed.body).toBe(
+      "Your family line's draft window lapsed; the draft moved on with fallback resolution.",
+    );
+    expect(composed.title).not.toContain(WEEK);
+    expect(composed.body).not.toContain(WEEK);
+  });
+
+  it("draft_rejected falls back to the adjudicated pair", () => {
+    const composed = composeNotification("draft_rejected", { weekStart: WEEK });
+    expect(composed.title).toBe("Annual draft — submission rejected");
+    expect(composed.body).toBe(
+      "A week-pick submission in this season's annual draft was rejected.",
+    );
+    expect(composed.title).not.toContain(WEEK);
+    expect(composed.body).not.toContain(WEEK);
+  });
+});
+
+describe("dispatchNotification — M5c-2 explicit copy overrides the fallback", () => {
+  it("a draft-kind dispatch persists the caller's title/body, not the fallback", async () => {
+    // Mirrors the production draft path: explicit composed copy in, a
+    // draft-token week slot (never a real week_start), inbox-only fan-out.
+    const weekSlot = `draft:m5c2-override:${randomUUID()}:picked`;
+    const summary = await dispatch({
+      kind: "draft_picked",
+      cabinId: "draft",
+      weekStart: weekSlot,
+      title: "Pick recorded — explicit override",
+      body: "The explicit body wins over the canonical fallback pair.",
+      recipientUserIds: [userA2],
+    });
+    expect(summary).toMatchObject({ created: 1, delivered: 1, errors: [] });
+
+    const inbox = await listInbox({ tenantId: tenantA, userId: userA2, scope: scope! });
+    const mine = inbox.filter((r) => r.kind === "draft_picked");
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ channel: "in_app", state: "delivered" });
+    expect(mine[0]!.payload.title).toBe("Pick recorded — explicit override");
+    expect(mine[0]!.payload.body).toBe(
+      "The explicit body wins over the canonical fallback pair.",
+    );
+  });
+});

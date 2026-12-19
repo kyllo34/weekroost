@@ -228,26 +228,29 @@ export const publishDraftActivity: AnnualDraftActivities["publishDraft"] =
 
 /* ─── draft notifications (the M4 dispatch seam) ───────────────────────────── */
 
-/** The four fan-out facts a draft turn can produce. Mapped onto the EXISTING
- *  M4 kind vocabulary below — the vocabulary is CHECK-constrained in the
- *  schema and `src/domain/notification.ts` sits outside this brief's
- *  ownership, so draft-native kinds are a RECORDED GAP (report), not something
- *  to silently fork here. None of the mapped kinds is in the dashboard's
- *  approval-panel pair (approval_requested/reminder), and every payloadRef
- *  carries a non-week token, so nothing leaks into other surfaces' reads. */
+/** The four fan-out facts a draft turn can produce — one DEDICATED
+ *  notification kind each (M5c-2; the M5b-2 interim let draft events ride
+ *  booking kinds through a documented mapping, now closed). Every payloadRef
+ *  still carries a non-week token, so nothing leaks into other surfaces' reads. */
 export type DraftNotifyPhase = "turn_open" | "picked" | "expired" | "rejected";
 
-/** Phase → the interim M4 kind (documented mapping; see the gap note above). */
+/** Phase → its dedicated draft kind (one-to-one: phase X maps to the kind
+ *  naming exactly that draft fact). History, inbox labels and any future
+ *  per-kind policy key off the kind ALONE — no shared accident with booking
+ *  kinds. WHY THE DASHBOARD APPROVAL PANEL IS UNAFFECTED: it selects ONLY
+ *  `approval_requested | reminder` (APPROVAL_EVENT_KINDS, src/db/dashboard.ts)
+ *  and none of the four draft kinds is ever added there, so a draft fact cannot
+ *  enter the panel by construction. */
 export function draftKindFor(phase: DraftNotifyPhase): NotificationKind {
   switch (phase) {
     case "turn_open":
-      return "notice_started";
+      return "draft_turn_open";
     case "picked":
-      return "booking_confirmed";
+      return "draft_picked";
     case "expired":
-      return "booking_expired";
+      return "draft_expired";
     case "rejected":
-      return "booking_declined";
+      return "draft_rejected";
   }
 }
 

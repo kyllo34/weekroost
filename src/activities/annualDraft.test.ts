@@ -232,7 +232,7 @@ describe("draftNotify — the M4 dispatch seam, for real", () => {
     const input = notifyInput({ phase: "picked", weekStarts: ["2028-01-04"] });
     const result = await draftNotifyActivity(input);
 
-    expect(result.kind).toBe("booking_confirmed");
+    expect(result.kind).toBe("draft_picked");
     expect(result.delivered).toBe(true);
     expect(result.summary.created).toBe(1);
     expect(result.summary.delivered).toBe(1);
@@ -252,7 +252,7 @@ describe("draftNotify — the M4 dispatch seam, for real", () => {
     const mine = rows.filter((r) => r.dedupeKey.startsWith(`draft:${input.draftId}:`));
     expect(mine).toHaveLength(1);
     expect(mine[0].userId).toBe(userA);
-    expect(mine[0].kind).toBe("booking_confirmed");
+    expect(mine[0].kind).toBe("draft_picked");
     expect(
       String((mine[0].payload as { title?: unknown } | null)?.title),
     ).toContain("Pick recorded");
@@ -286,10 +286,12 @@ describe("draftNotify — the M4 dispatch seam, for real", () => {
   });
 
   it("pins the pure helpers: kind mapping, rejection phrasing, dedupe tokens", () => {
-    expect(draftKindFor("turn_open")).toBe("notice_started");
-    expect(draftKindFor("picked")).toBe("booking_confirmed");
-    expect(draftKindFor("expired")).toBe("booking_expired");
-    expect(draftKindFor("rejected")).toBe("booking_declined");
+    // M5c-2: each phase carries its OWN dedicated draft kind (identity by
+    // design — no more riding booking kinds via an interim mapping).
+    expect(draftKindFor("turn_open")).toBe("draft_turn_open");
+    expect(draftKindFor("picked")).toBe("draft_picked");
+    expect(draftKindFor("expired")).toBe("draft_expired");
+    expect(draftKindFor("rejected")).toBe("draft_rejected");
 
     expect(rejectionPhrase("not_your_turn")).toMatch(/not your family line's turn/i);
     expect(rejectionPhrase("week_claimed")).toMatch(/already claimed/i);

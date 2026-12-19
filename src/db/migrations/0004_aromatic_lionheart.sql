@@ -1,0 +1,2 @@
+ALTER TABLE "notification_deliveries" DROP CONSTRAINT "notification_deliveries_kind_valid";--> statement-breakpoint
+ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_kind_valid" CHECK ("notification_deliveries"."kind" in ('notice_started', 'approval_requested', 'reminder', 'booking_confirmed', 'booking_cancelled', 'booking_declined', 'booking_expired', 'draft_turn_open', 'draft_picked', 'draft_expired', 'draft_rejected'));

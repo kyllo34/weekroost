@@ -149,6 +149,30 @@ export function composeNotification(
         title: `Booking expired — week of ${ctx.weekStart}`,
         body: "The approval window lapsed unanswered.",
       };
+    // M5c-2 draft kinds: CANONICAL FALLBACK pairs only (week-free, fictional-
+    // neutral). The draft path always composes its own richer copy upstream
+    // (composeDraftCopy) and passes it explicitly, so these arms backstop the
+    // vocabulary rather than surface as visible copy.
+    case "draft_turn_open":
+      return {
+        title: "Annual draft — your turn",
+        body: "Your family line may submit week picks for this season's draft.",
+      };
+    case "draft_picked":
+      return {
+        title: "Annual draft — picks recorded",
+        body: "Your family line's week picks were recorded for this season's draft.",
+      };
+    case "draft_expired":
+      return {
+        title: "Annual draft — turn expired",
+        body: "Your family line's draft window lapsed; the draft moved on with fallback resolution.",
+      };
+    case "draft_rejected":
+      return {
+        title: "Annual draft — submission rejected",
+        body: "A week-pick submission in this season's annual draft was rejected.",
+      };
   }
 }
 

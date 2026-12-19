@@ -52,7 +52,15 @@ export type NotificationKind =
   /** An approver declined. */
   | "booking_declined"
   /** The approval window lapsed unanswered. */
-  | "booking_expired";
+  | "booking_expired"
+  /** M5c-2: the annual draft opened a household's pick turn. */
+  | "draft_turn_open"
+  /** M5c-2: a household's pick was recorded. */
+  | "draft_picked"
+  /** M5c-2: a household's pick window lapsed (fallback applied). */
+  | "draft_expired"
+  /** M5c-2: a submission was rejected by the draft machine. */
+  | "draft_rejected";
 
 /** Delivery channels (PLAN §8 — the `channel` column). */
 export type DeliveryChannel = "in_app" | "web_push" | "email";
