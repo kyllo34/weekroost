@@ -25,10 +25,11 @@ import { materializeSeasonForViewer } from "./actions";
  * admins get a "Materialize season" affordance on this page, members never see
  * it (display-layer redundancy — the action re-authorizes on every POST).
  *
- * Note (deviation, see report): this repo has no Playwright/browser lane, so the
- * presentational components and the data/domain layers are covered by tests on
- * the Vitest node lane; this async RSC (session + DB + Next runtime) is the one
- * surface that lane cannot reach.
+ * Note (coverage, updated at M5c): the presentational components and the
+ * data/domain layers are covered on the Vitest node lane, and this route's
+ * render plus the materialization action are covered by the browser lane
+ * (e2e/week-grid.spec.ts) — the M2c-era "no browser lane" note is obsolete
+ * since M3a.
  */
 
 function parseSeasonYear(value: string | string[] | undefined): number | null {
