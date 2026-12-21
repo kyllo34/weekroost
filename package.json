@@ -24,7 +24,7 @@
     "@temporalio/client": "1.28.0",
     "@temporalio/worker": "1.28.0",
     "@temporalio/workflow": "1.28.0",
-    "better-auth": "^1.7.30",
+    "better-auth": "^1.7.31",
     "drizzle-orm": "^0.45.4",
     "next": "16.5.1",
     "postgres": "^4.3.0",
