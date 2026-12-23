@@ -123,22 +123,39 @@ PWA installability: manifest + icons only. ~1 day scope cost in M4 for push.
 
 ## 10. Deployment
 
-**Local hosting behind a Cloudflare Tunnel** (operator decision 2026-12-09), with
-a quarantine checklist because the host box also runs other things:
+**Local hosting on the home server for now** (operator decision 2026-12-23;
+VPS hosting deferred, not rejected — nothing here is hosting-specific, the
+same image ships anywhere). The deployment reuses an existing public entry
+point (reverse proxy behind the CDN); it opens no new inbound ports. Because
+the demo shares a box with private services, the quarantine checklist is part
+of the definition of done:
 
-1. The stack (web, worker, Temporal, Postgres) runs as its **own compose project
-   and network** with no mounts of anything else — no host keys, no Docker socket,
-   no other service's volumes; `no-new-privileges`.
-2. App/worker containers run unprivileged; their entire outbound world is Postgres,
-   Temporal, and the SMTP/push endpoints. No SSH identities, no cloud credentials.
-3. Tunnel routes exactly one hostname to exactly the web service port. Temporal
-   Web UI is not routed. Cloudflare free tier: bot fight mode + rate-limit rule;
-   optional Zero Trust Access on any admin path.
-4. Nightly `pg_dump` shipped off-host and covered by the existing backup system
+1. The stack (web, worker, Temporal, Postgres) runs as its **own compose
+   project and own bridge network**; only the web container touches the
+   proxy's network, Postgres/Temporal are internal-only with no published
+   ports. Zero mounts beyond the stack's own volumes — no host keys, no
+   Docker socket, no other service's data, no shared database instance.
+2. Unprivileged, non-root, `no-new-privileges`, read-only rootfs where the
+   framework allows, and CPU/memory/pid limits — a compromised or runaway
+   demo container must not degrade or reach anything else on the box. Their
+   entire outbound world is Postgres, Temporal, and the SMTP/push endpoints:
+   no SSH identities, no cloud credentials, no LAN hosts.
+3. Exactly one hostname routes to exactly the web port; the Temporal Web UI
+   is never routed. No identity provider fronts the demo (anonymous viewing
+   is the point), so defense lives at the edge: CDN bot-fight + a
+   hostname-scoped rate rule, plus a second rate-limit middleware at the
+   proxy. Signup stays closed (§4/§11); the demo is the seeded fictional
+   tenant with a shared demo login for write flows.
+4. **Nightly amnesia**: the demo tenant is re-seeded from scratch each night
+   — always-fresh demo data, nothing a visitor created ever persists.
+   Nightly `pg_dump` shipped off-host by the existing backup system
    (operational note only — never named in the repo).
-5. `/api/health` + an external watchdog ping. A dead live URL is worse than none.
+5. `/api/health` + an external watchdog ping + auto-restart. A dead live
+   URL is worse than none.
 
-`deploy/README.md` documents all of this generically with zero infrastructure specifics.
+`deploy/README.md` documents all of this generically with zero
+infrastructure specifics; any target — home box or VPS — must pass every
+item before a URL is advertised.
 
 ## 11. Security & public-safety rules
 
@@ -235,6 +252,7 @@ per-task tokens. Operating rules:
 | 2026-12-09 | M0 scaffolded: Next 16.5 / React 19.3 / Temporal SDK 1.28 / Drizzle / better-auth / zod 4; CI with gitleaks |
 | 2026-12-14 | Private repo `kyllo34/weekroost` created (creation-only API token) + `main` pushed via repo-scoped deploy key; pushes stay one human approval each |
 | 2026-12-16 | M2a: policy engine signature is `evaluate(actor: ActorFacts, week: WeekFacts)` — the facts-bundle supersedes the §3 sketch `evaluate(actor, week, household, role)` for purity (no DB/auth reach); decision + reason codes in `src/domain/policy.ts` |
+| 2026-12-23 | M6a hosting: local home box for now (VPS deferred); §10 quarantine checklist is definition-of-done; demo = nightly-reset fictional tenant, shared demo login, signup stays closed |
 
 ## 16. Open items
 
