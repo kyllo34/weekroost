@@ -1,0 +1,34 @@
+# M6a-1: keep secrets, VCS history and build detritus OUT of the build
+# context — and therefore out of EVERY image stage (the Dockerfile's
+# explicit COPY lists are the second line of defence).
+.git
+.env
+.env.*
+*.pem
+
+# Dependencies and build outputs (rebuilt inside the image, never shipped
+# from the host tree).
+node_modules
+.next
+out
+coverage
+test-results
+playwright-report
+
+# Local-only artifacts (agent config, orchestration briefs, screenshot
+# evidence — all gitignored; none belong in an image).
+.opencode
+.briefs
+.artifacts
+
+# Infrastructure artifacts live controller-side, never in the product
+# image (PLAN §10: the repo ships generic deploy artifacts only).
+compose
+
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+
+# The image definition itself is not part of its own context payload.
+Dockerfile
+.dockerignore
