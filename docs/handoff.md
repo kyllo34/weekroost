@@ -516,6 +516,31 @@
     DB + temporal test-server — CONCURRENT runs cascade into file-level
     DB failures (observed); acceptance runs are sequential-only. Baselines:
     Vitest **583 (25 files)**; browser specs **25**.
+    (Resolved 2026-12-23: the residual rotating single-file failure was
+    `recreateScratch`'s cluster-wide role bootstrap racing across vitest's
+    parallel FILES — fixed with an advisory lock; see commit `890684a`.)
+
+- **M7 done** (README showcase — q4 lane, `fleet-m7-readme` @ `a84144a`):
+  - Three 1440×900 captures ship in `docs/screenshots/` (`dashboard`,
+    `draftboard`, `inbox`), each produced by `e2e/screenshots.spec.ts`
+    behind `CAPTURE_SCREENSHOTS=1` — the default `npm run test:e2e` lane
+    ignores that spec entirely (`testIgnore`) and still writes nothing.
+  - Every capture asserts its sibling spec's state first, then shoots
+    (assert-then-shoot); ≤250 KB is a spec assertion, not a manual check.
+  - README: shields.io CI/license/last-commit line, "See it" tour with
+    captions, status raised from "M0 under construction" to "core product
+    complete through M5c-2", demo line now names the milestone-M6 host
+    (plain text — no dead link before the deploy).
+  - Controller acceptance (2026-12-23): full diff reviewed, images viewed
+    (all fictional, zero UUIDs visible); **583/583 vitest + 25/25
+    Playwright** reproduced; public-safe scan **ZERO HITS** over 75
+    commits. Controller fixup: `weekgrid.png` → `draftboard.png` (name
+    matched the nav label, not the captured page).
+  - Lane repair: the 2026-12-21 jail restart wiped the user-space chromium
+    libs the e2e lane needs — rebuilt with the committed
+    `scripts/deb-userland-libs.py` into the verify wrapper's pinned path
+    (script already committed; wrapper reads that path). Same wipe family
+    as the temporal test-server cache dir.
 
 ### Web push dev setup (VAPID) — optional flag
 
