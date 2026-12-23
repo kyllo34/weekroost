@@ -1,11 +1,14 @@
 # Weekroost
 
+[![CI](https://img.shields.io/github/actions/workflow/status/kyllo34/weekroost/ci.yml?branch=main)](https://github.com/kyllo34/weekroost/actions/workflows/ci.yml) ![License](https://img.shields.io/github/license/kyllo34/weekroost) ![Last commit](https://img.shields.io/github/last-commit/kyllo34/weekroost)
+
 Week-by-week scheduling for a place a family shares.
 
-> **Status: under construction** (milestone M0 — scaffold, dev services, CI).
-> The build plan and every decision so far are in [PLAN.md](PLAN.md);
-> architecture notes in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-> A live demo URL will appear here when deployed.
+> **Status: core product complete through M5c-2** — hardening + deployment in
+> progress. The build plan and every decision so far are in
+> [PLAN.md](PLAN.md); architecture notes in
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> **Live demo:** weekroost.kyllofamily.com — coming soon (deploy milestone M6).
 
 ## The problem
 
@@ -26,6 +29,29 @@ to give your kids with notice; anyone else needs the owner to say yes.**
   yearly draft with rotating pick order — with real retry and dead-letter
   semantics you can see in the UI.
 - **Notifications three ways:** built-in inbox, web push (PWA), and email.
+
+## See it
+
+Real screens from the running app — fictional seed data throughout
+([e2e/seed.ts](e2e/seed.ts) is the fixture universe):
+
+![Member dashboard with an approval awaiting its approver](docs/screenshots/dashboard.png)
+
+*The member dashboard: the household's weeks, the one request waiting on its
+approver (with its answer deadline and merged event count), and confirmed
+upcoming stays.*
+
+![Annual draft board mid-turn](docs/screenshots/weekgrid.png)
+
+*The annual draft board mid-turn: one family line's picks recorded, one
+waiting its turn in the rotation, one lapsed window resolved by fallback —
+with the source honesty note saying exactly which truth is live.*
+
+![Inbox showing the dedicated draft notification kinds](docs/screenshots/inbox.png)
+
+*The inbox where the M5c-2 draft kinds surface as their own chips — "Draft
+turn open" and "Pick recorded" — beside the booking notifications they are no
+longer allowed to ride.*
 
 ## Tech
 
