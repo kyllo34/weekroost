@@ -19,32 +19,28 @@
 #
 # Hardening notes — the deploy side enforces the rest (no-new-privileges,
 # read-only rootfs, resource limits, own network; see deploy/README.md):
-#   - Non-root: node:22-alpine carries user `node` (uid 1000) already; the
-#     final stage drops to it and needs no root anywhere.
+#   - Non-root: node:22-bookworm-slim carries user `node` (uid 1000)
+#     already; the final stage drops to it and needs no root anywhere.
 #   - Zero build args, zero secrets at build time; `.env` and `.git` cannot
 #     reach any stage (.dockerignore + the explicit COPY lists below).
 #
-# KNOWN LIMITATION (flagged for the controller in the M6a-1 report — do not
-# silently "fix" either side): @temporalio/core-bridge 1.28.0 ships prebuilt
-# native binaries for glibc linux ONLY (releases/x86_64-unknown-linux-gnu,
-# aarch64-unknown-linux-gnu; its common.js maps linux -> unknown-linux-gnu,
-# no musl target). On this alpine/musl base the WEB container is unaffected
-# (the standalone server graph never imports @temporalio/*), but the WORKER
-# command cannot load the bridge unless the runtime supplies a glibc
-# compatibility layer (e.g. `apk add libc6-compat`) or the base moves to a
-# glibc image. Not verifiable in a lane without a docker daemon — adjudicate
-# before wiring the worker container.
+# glibc base (controller adjudication of the M6a-1 report flag):
+# @temporalio/core-bridge 1.28.0 ships prebuilt native binaries for glibc
+# linux ONLY (x86_64/aarch64 -linux-gnu; no musl target), so an alpine/musl
+# base would break the WORKER at runtime while the web layer built and ran
+# fine. node:22-bookworm-slim carries the built-in `node` user (uid 1000)
+# too, so nothing else about the layout changes.
 
 # ── Stage 1: production dependencies ─────────────────────────────────────────
 # `--omit=dev` is complete for BOTH roles now that tsx lives in
 # dependencies (M6a-1 moved it so the worker command resolves here).
-FROM node:22-alpine AS deps
+FROM node:22-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 # ── Stage 2: full install + production build ─────────────────────────────────
-FROM node:22-alpine AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -56,7 +52,7 @@ COPY . .
 RUN npm run build
 
 # ── Stage 3: runtime — standalone web server + Temporal worker inputs ────────
-FROM node:22-alpine AS runtime
+FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 # The canonical standalone layout: server.js, its .next server artifacts and
