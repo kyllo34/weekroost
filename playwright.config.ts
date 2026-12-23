@@ -27,6 +27,12 @@ const BASE_URL = `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
+  // M7 screenshot-capture lane (e2e/screenshots.spec.ts): excluded from the
+  // default `npm run test:e2e` — that lane stays the 25-test correctness suite
+  // and must never write files. Captures run explicitly with:
+  //   CAPTURE_SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts
+  testIgnore:
+    process.env.CAPTURE_SCREENSHOTS === "1" ? [] : ["**/screenshots.spec.ts"],
   fullyParallel: false,
   // One worker: the lane seeds shared dev-DB fixtures, so specs run
   // serially against one server rather than racing each other's tenants.
