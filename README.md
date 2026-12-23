@@ -8,7 +8,9 @@ Week-by-week scheduling for a place a family shares.
 > progress. The build plan and every decision so far are in
 > [PLAN.md](PLAN.md); architecture notes in
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-> **Live demo:** weekroost.kyllofamily.com — coming soon (deploy milestone M6).
+> **Live demo:** <https://weekroost.kyllofamily.com> — shared login
+> `demo@weekroost.local` / `weekroost-demo` (fictional data, wiped and
+> re-seeded nightly; sign-up is invite-only so the demo login is the way in).
 
 ## The problem
 
