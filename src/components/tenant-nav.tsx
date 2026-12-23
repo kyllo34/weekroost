@@ -21,6 +21,7 @@
  */
 
 import type { TenantRole } from "../lib/authz";
+import { SignOutButton } from "./sign-out-button";
 
 export interface TenantNavProps {
   tenantId: string;
@@ -70,6 +71,11 @@ export function TenantNav({ tenantId, role }: TenantNavProps) {
             </a>
           </li>
         ))}
+        {/* Sign-out control (M6a-2): a client button, not a link — it POSTs
+            to better-auth's sign-out endpoint and lands back at `/`. */}
+        <li>
+          <SignOutButton />
+        </li>
       </ul>
     </nav>
   );

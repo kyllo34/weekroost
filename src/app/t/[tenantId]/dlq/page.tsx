@@ -1,3 +1,5 @@
+/* eslint-disable @next/next/no-html-link-for-pages -- see the note in
+   ../page.tsx: the fail-closed authz link stays a plain anchor. */
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { headers } from "next/headers";
@@ -47,7 +49,16 @@ async function DlqStream({ params }: { params: Promise<{ tenantId: string }> }) 
   try {
     await authorizeAdmin(reqHeaders, tenantId); // 401/403 fail closed
   } catch (error) {
-    if (error instanceof AuthzError) return <p>{error.message}</p>;
+    // Fail-closed message + the way back to sign-in (M6a-2).
+    if (error instanceof AuthzError)
+      return (
+        <p>
+          {error.message}{" "}
+          <a href="/" data-testid="authz-signin-link" className="underline hover:no-underline">
+            Sign in
+          </a>
+        </p>
+      );
     throw error;
   }
 

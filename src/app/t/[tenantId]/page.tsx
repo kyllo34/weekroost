@@ -1,3 +1,7 @@
+/* eslint-disable @next/next/no-html-link-for-pages -- the fail-closed authz
+   branch renders a PLAIN anchor to `/`: these streams must stay renderable
+   by static-markup unit tests (no next/link client context), and a real
+   navigation away from a dead session is exactly what this link is for. */
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { headers } from "next/headers";
@@ -68,7 +72,15 @@ async function DashboardStream({
     viewer = await authorizeTenant(reqHeaders, tenantId);
   } catch (error) {
     if (error instanceof AuthzError) {
-      return <p>{error.message}</p>;
+      // Fail-closed message + the way back to sign-in (M6a-2).
+      return (
+        <p>
+          {error.message}{" "}
+          <a href="/" data-testid="authz-signin-link" className="underline hover:no-underline">
+            Sign in
+          </a>
+        </p>
+      );
     }
     throw error;
   }
