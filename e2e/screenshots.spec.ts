@@ -39,7 +39,7 @@ import { SEED } from "./seed";
  *    behind for an open request, which is what listApprovalQueue derives
  *    from. Fixture weeks straddle the RUN DAY (panels compare against the
  *    server's real clock).
- *  - weekgrid.png ← m5b2-draft.spec.ts's mid-turn board state: one open
+ *  - draftboard.png ← m5b2-draft.spec.ts's mid-turn board state: one open
  *    draft row + durable pick receipts (one line picked two weeks, one line
  *    waiting its turn, one lapsed to fallback). No live run exists for this
  *    fixture tenant+season — this spec NEVER starts one — so the honest
@@ -452,7 +452,7 @@ test.describe("README showcase captures (M7)", () => {
     await context.close();
   });
 
-  test("weekgrid.png — the draft board mid-turn", async ({ browser }) => {
+  test("draftboard.png — the draft board mid-turn", async ({ browser }) => {
     test.slow();
     // The member-view board state m5b2-draft.spec.ts proves: the rotation
     // projected from the durable receipts, keyed off data-household attributes
@@ -488,7 +488,7 @@ test.describe("README showcase captures (M7)", () => {
     await expect(cedar).toContainText("window lapsed (fallback)");
     await expect(cedar).toContainText("1 week");
 
-    await capture(page, "weekgrid", board);
+    await capture(page, "draftboard", board);
     await context.close();
   });
 

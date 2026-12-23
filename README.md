@@ -41,7 +41,7 @@ Real screens from the running app — fictional seed data throughout
 approver (with its answer deadline and merged event count), and confirmed
 upcoming stays.*
 
-![Annual draft board mid-turn](docs/screenshots/weekgrid.png)
+![Annual draft board mid-turn](docs/screenshots/draftboard.png)
 
 *The annual draft board mid-turn: one family line's picks recorded, one
 waiting its turn in the rotation, one lapsed window resolved by fallback —
