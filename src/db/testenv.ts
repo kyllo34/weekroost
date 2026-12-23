@@ -62,32 +62,41 @@ export interface Scratch {
  */
 export async function recreateScratch(db: string): Promise<Scratch> {
   const admin = postgres(OWNER_URL, { max: 1 });
-  await admin`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${db}`;
-  await admin`drop database if exists ${admin.identifier(db)} with (force)`;
-  await admin`create database ${admin.identifier(db)}`;
+  // The role bootstrap mutates CLUSTER-wide catalog rows; parallel test files
+  // running this at once collide with "tuple concurrently updated" (observed
+  // 2026-12-19/22/23). Serialize scratch creation with an advisory lock on
+  // the dev database; each recreate is ~1s, so the serialization is cheap.
+  await admin`select pg_advisory_lock(hashtext('weekroost-scratch-setup'))`;
+  try {
+    await admin`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${db}`;
+    await admin`drop database if exists ${admin.identifier(db)} with (force)`;
+    await admin`create database ${admin.identifier(db)}`;
 
-  const ownerUrl = withDatabase(OWNER_URL, db);
-  const appUrl = withDatabase(APP_URL, db);
+    const ownerUrl = withDatabase(OWNER_URL, db);
+    const appUrl = withDatabase(APP_URL, db);
 
-  // Same bootstrap the dev container's entrypoint runs on first init.
-  const bootstrap = readFileSync(
-    join(process.cwd(), "compose", "init", "001-roles.sql"),
-    "utf8",
-  );
-  const boot = postgres(ownerUrl, { max: 1 });
-  await boot.unsafe(bootstrap);
-  // The bootstrap SQL names the dev database for CONNECT; cover the scratch.
-  await boot`grant connect on database ${boot.identifier(db)} to weekroost_app`;
-  await boot.end();
+    // Same bootstrap the dev container's entrypoint runs on first init.
+    const bootstrap = readFileSync(
+      join(process.cwd(), "compose", "init", "001-roles.sql"),
+      "utf8",
+    );
+    const boot = postgres(ownerUrl, { max: 1 });
+    await boot.unsafe(bootstrap);
+    // The bootstrap SQL names the dev database for CONNECT; cover the scratch.
+    await boot`grant connect on database ${boot.identifier(db)} to weekroost_app`;
+    await boot.end();
 
-  // Migration acceptance: empty database → full schema, clean run.
-  const seed = postgres(ownerUrl, { max: 1 });
-  await migrate(drizzle(seed), {
-    migrationsFolder: join(process.cwd(), "src/db/migrations"),
-  });
-  await seed.end();
+    // Migration acceptance: empty database → full schema, clean run.
+    const seed = postgres(ownerUrl, { max: 1 });
+    await migrate(drizzle(seed), {
+      migrationsFolder: join(process.cwd(), "src/db/migrations"),
+    });
+    await seed.end();
 
-  return { name: db, ownerUrl, appUrl, admin };
+    return { name: db, ownerUrl, appUrl, admin };
+  } finally {
+    await admin`select pg_advisory_unlock(hashtext('weekroost-scratch-setup'))`;
+  }
 }
 
 /** Terminate stragglers and drop the scratch database. */
