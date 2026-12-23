@@ -5,7 +5,7 @@
 > `docs/ARCHITECTURE.md` (security model; the former M1d obligations are now
 > shipped contract there).
 
-## Where we are (2026-12-19)
+## Where we are (2026-12-23)
 
 - **M0–M1d done**: scaffold, dev compose stack, two-role database
   (`weekroost` owner / `weekroost_app` request role), core schema, `withTenant`
@@ -541,6 +541,39 @@
     `scripts/deb-userland-libs.py` into the verify wrapper's pinned path
     (script already committed; wrapper reads that path). Same wipe family
     as the temporal test-server cache dir.
+
+- **M6a + M6a-2 done** (hosted demo + human sign-in, 2026-12-23 — controller
+  lane, no builder commits):
+  - **Live:** the public demo runs at `https://weekroost.kyllofamily.com`
+    behind the reverse proxy with a nightly-reset fictional tenant
+    (`src/db/seedDemo.ts` — refuses to run without `WEEKROOST_DEMO_OK=1`
+    and if the tenant exists; shared login `demo@weekroost.local` /
+    `weekroost-demo`, published on purpose). Signup stays closed.
+  - **M6a-1** (prod image, `fleet-m6a1-prod-image` + controller fixups):
+    standalone-output Dockerfile; glibc runtime base (the Temporal
+    core-bridge ships glibc-only prebuilds — musl breaks the WORKER);
+    `ENV HOSTNAME=0.0.0.0` pin (Next 16 standalone binds `$HOSTNAME`,
+    which Docker sets to the container id — silent bind trap, smoke-
+    verified); `GET /api/health` (503 with DB unreachable, 200 healthy);
+    `src/db/fixture-seed.ts` extracted so e2e + demo seeding share one
+    fixture source.
+  - **M6a-2** (human demo — `fleet-m6a2-human-demo` + `fleet-m6a2b-edge-ttl`):
+    landing replaces the create-next-app placeholder with a real sign-in
+    form (plain fetch → better-auth; `?next=` only for `/t/` paths — no
+    open redirect); Sign-out in `TenantNav`; every fail-closed authz
+    branch links back to `/`. Edge TTL: `headers()` in `next.config.ts`
+    caps `/` at `s-maxage=3600` (`revalidate` is a build error under
+    `cacheComponents`; without this a CDN caches the landing for a YEAR).
+    `e2e/m6a2-login.spec.ts` proves form sign-in → dashboard → sign-out
+    in a real browser.
+  - **M6 status:** M6b (email) remains OPEN — invite-only so no email
+    path ships to the demo; provider decision pending.
+  - Controller acceptance: 586/586 vitest (26 files) + 27/27 Playwright
+    reproduced per merge; public-safe scan ZERO HITS; demo login verified
+    against the live deployment through the CDN edge.
+  - Dependabot: better-auth 1.7.31, eslint-config-next 16.5.3,
+    upload-artifact v7 all verified green and merged (2026-12-23).
+    Baselines: Vitest **586 (26 files)**; browser specs **27**.
 
 ### Web push dev setup (VAPID) — optional flag
 
