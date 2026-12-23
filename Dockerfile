@@ -54,6 +54,10 @@ RUN npm run build
 # ── Stage 3: runtime — standalone web server + Temporal worker inputs ────────
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
+# Next 16's standalone server binds $HOSTNAME — and Docker sets HOSTNAME to
+# the container id, which silently binds the server to a single interface.
+# Pin it to all interfaces (smoke-verified: without this, nothing connects).
+ENV HOSTNAME=0.0.0.0
 WORKDIR /app
 # The canonical standalone layout: server.js, its .next server artifacts and
 # its own traced node_modules subset.
