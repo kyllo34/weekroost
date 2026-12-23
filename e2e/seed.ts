@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
-
-import { hashPassword } from "better-auth/crypto";
 import postgres from "postgres";
 
 import { OWNER_URL } from "../src/db/testenv";
+import {
+  insertCredentialUser,
+  materializeOpenWeeks,
+} from "../src/db/fixture-seed";
 import { seasonWeekStarts } from "../src/domain/weeks";
 
 /**
@@ -28,6 +29,11 @@ import { seasonWeekStarts } from "../src/domain/weeks";
  * into an admin-gated action — M2c follow-up #3), so the season's open weeks
  * are seeded HERE: the spec seeds what it asserts instead of riding a
  * read-time side effect.
+ *
+ * M6a-1 extraction: the identity-insert and open-week gap-fill shapes now live
+ * in `src/db/fixture-seed.ts`, shared with the nightly demo seeder
+ * (`src/db/seedDemo.ts`). This module keeps its exact public API (SEED /
+ * cleanFixtures / seedFixtures) for the browser specs.
  */
 
 // Fixed fixture ids (the `e2e` prefix keeps them unmistakable in the dev DB).
@@ -83,19 +89,15 @@ export async function seedFixtures(): Promise<void> {
   await cleanFixtures();
   const sql = postgres(OWNER_URL, { max: 1 });
   try {
-    const hash = await hashPassword(SEED.password);
+    // Identity rows + credential accounts via the shared fixture helper
+    // (M6a-1 extraction — src/db/fixture-seed.ts; same SQL shape as before).
     for (const [id, email] of [
       [SEED.userA, SEED.emailA],
       [SEED.userB, SEED.emailB],
       [SEED.userC, SEED.emailC],
       [SEED.userD, SEED.emailD],
     ] as const) {
-      await sql`
-        insert into "user" (id, name, email, email_verified)
-        values (${id}, ${email}, ${email}, true)`;
-      await sql`
-        insert into account (id, account_id, provider_id, user_id, password)
-        values (${randomUUID()}, ${id}, 'credential', ${id}, ${hash})`;
+      await insertCredentialUser(sql, { id, name: email, email, password: SEED.password });
     }
 
     await sql`
@@ -138,21 +140,14 @@ export async function seedFixtures(): Promise<void> {
     // Materialize the season's open weeks on BOTH cabins — exactly what the
     // grid route used to guarantee on load (M2c follow-up #3 moved that write
     // into an admin-gated action, so the SEED now provides it: the spec seeds
-    // what it asserts). ON CONFLICT DO NOTHING mirrors materializeSeason's
-    // gap-fill semantics — the allocated week above stands untouched.
+    // what it asserts). The shared helper mirrors materializeSeason's ON
+    // CONFLICT gap-fill semantics — the allocated week above stands untouched.
     const weeks = seasonWeekStarts(SEED.season);
     for (const [tenantId, cabinId] of [
       [SEED.tenantA, cabinA],
       [SEED.tenantB, cabinB],
     ] as const) {
-      for (const weekStart of weeks) {
-        await sql`
-          insert into week_reservations
-            (tenant_id, cabin_id, household_id, owner_user_id, consent_mode, week_start)
-          values
-            (${tenantId}, ${cabinId}, null, null, 'auto', ${weekStart})
-          on conflict (tenant_id, cabin_id, week_start) do nothing`;
-      }
+      await materializeOpenWeeks(sql, { tenantId, cabinId, weeks });
     }
   } finally {
     await sql.end();
