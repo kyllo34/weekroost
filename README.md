@@ -1,6 +1,6 @@
 # Weekroost
 
-[![CI](https://img.shields.io/github/actions/workflow/status/kyllo34/weekroost/ci.yml?branch=main)](https://github.com/kyllo34/weekroost/actions/workflows/ci.yml) ![License](https://img.shields.io/github/license/kyllo34/weekroost) ![Last commit](https://img.shields.io/github/last-commit/kyllo34/weekroost)
+[![CI](https://img.shields.io/github/actions/workflow/status/kyllo-labs/weekroost/ci.yml?branch=main)](https://github.com/kyllo-labs/weekroost/actions/workflows/ci.yml) ![License](https://img.shields.io/github/license/kyllo-labs/weekroost) ![Last commit](https://img.shields.io/github/last-commit/kyllo-labs/weekroost)
 
 Week-by-week scheduling for a place a family shares.
 
