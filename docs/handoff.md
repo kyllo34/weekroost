@@ -416,7 +416,8 @@
   - **Incident note (2026-12-18, controller):** after acceptance, the first
     controller commit+merge (`4130084`) VANISHED from this checkout — branch
     rewound to base with the files left uncommitted, its reflog entries
-    gone, the object pruned; no script in `/repos/scripts` performs such a
+    gone, the object pruned; no script in the host `scripts/` directory performs
+    such a
     rollback. The remote never received it, so nothing leaked. Recovery was
     a clean re-commit (`692d187`) verified via the independent read-only
     channel before push. Mitigation now in force: after a builder goes idle,
